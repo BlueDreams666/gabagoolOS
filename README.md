@@ -9,7 +9,7 @@
 </picture>
 </a>
 
-**[Download 1.2.3](https://github.com/BlueDreams666/gabagoolOS/releases/latest)** &nbsp;·&nbsp;
+**[Download 1.2.4](https://github.com/BlueDreams666/gabagoolOS/releases/latest)** &nbsp;·&nbsp;
 [Website](https://bluedreams666.github.io/gabagoolOS/) &nbsp;·&nbsp;
 [How to install](#no-funny-business) &nbsp;·&nbsp;
 [Questions](#you-got-questions) &nbsp;·&nbsp;
@@ -68,9 +68,9 @@ even Doom and Game Boy. Not your thing? Hide them with one tap.
 
 ## today's specials
 
-New in 1.2: it updates itself over Wi-Fi, so this is the last time you
-install by hand. Plus the Arcade held sideways, a smoother Snake and
-steadier Bluetooth.
+New in 1.2: the Arcade held sideways, a smoother Snake and steadier
+Bluetooth. Updating over Wi-Fi isn't ready yet, so for now a new version
+is installed by hand, the same way as the first one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/case-new-dark.png">
@@ -109,7 +109,7 @@ We test every screen so you don't run into anything weird.
 
 Three steps, about ten minutes. Back up your card first, just in case.
 
-1. **Download** `GabagoolOS-1.2.3-HiBy-R1.zip` and `GabagoolOS-1.2.3-boot-menu.upt`
+1. **Download** `GabagoolOS-1.2.4-HiBy-R1.zip` and `GabagoolOS-1.2.4-boot-menu.upt`
    from the [latest release](https://github.com/BlueDreams666/gabagoolOS/releases/latest).
 2. **Copy them to your card.** Unzip the zip onto the card. Put the `.upt` file
    on the card too, and rename it `r1.upt`. The card must end up with a
@@ -118,9 +118,9 @@ Three steps, about ten minutes. Back up your card first, just in case.
    files and check it is there, or the R1 says it cannot load Rockbox.
 3. **On the R1,** go to System > Firmware update > Via SD card.
 
-Done! Your R1 now starts in GabagoolOS, and from now on it updates itself
-over Wi-Fi. Want the HiBy software instead? **Hold Volume Down while you turn
-it on.** Stuck? The release has a longer guide.
+Done! Your R1 now starts in GabagoolOS. Want the HiBy software instead?
+**Hold Volume Down while you turn it on.** Stuck? The release has a longer
+guide.
 
 ### changed your mind? forget about it
 

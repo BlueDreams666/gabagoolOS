@@ -215,8 +215,14 @@ static void up_online(lv_obj_t *body, const struct sl_ota_status *s)
             up_pill(g, "Check for updates", false, up_check_cb);
             break;
         case SL_OTA_NET_FAILED:
-            up_label(g, "Couldn't reach the update server", &ss_semibold_21, C_TEXT, true);
-            up_label(g, "Check Wi-Fi, then try again.", &ss_regular_16, C_SUB, true);
+            /* not on a network at all is said as that: "couldn't reach the server"
+             * sent its reader looking at the server (29 Nov) */
+            if (!wf_st.connected) up_label(g, "Join a Wi-Fi network first", &ss_semibold_21, C_TEXT, true);
+            else
+            {
+                up_label(g, "Couldn't reach the update server", &ss_semibold_21, C_TEXT, true);
+                up_label(g, "Check Wi-Fi, then try again.", &ss_regular_16, C_SUB, true);
+            }
             up_pill(g, "Try again", false, up_check_cb);
             break;
         default:

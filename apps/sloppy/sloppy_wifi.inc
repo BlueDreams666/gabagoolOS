@@ -48,6 +48,7 @@ static uint32_t wf_next_status, wf_ntp_at, wf_power_retry_at, wf_ls_retry_at;
 static unsigned wf_power_failures;
 static lv_obj_t *wf_page_obj, *wf_body, *wf_share_page_obj, *wf_share_label;
 static void wf_rebuild(void);
+static void tz_clock_mark(void);         /* the clock is true UTC from here on */
 static void wf_tick_update(void);
 static bool wf_begin(int job);
 static void wf_join_next(void);
@@ -190,7 +191,7 @@ static void wf_job_cb(lv_timer_t *timer)
         case WF_JOB_NTP:
             wf_ntp_done = r.ok;
             wf_ntp_at = sl_ms() + 5 * 60 * 1000;   /* no answer: try again in 5 minutes */
-            if (r.ok) { sl_log("clock set from the internet"); statusbar_update(); }
+            if (r.ok) { sl_log("clock set from the internet"); tz_clock_mark(); statusbar_update(); }
             break;
         case WF_JOB_SHARE:
             wf_share_on = r.ok && wf_arg_on;   /* what came over joins the library as each transfer ends (rx_poll) */
@@ -967,11 +968,35 @@ static const char *tz_row_text(void)
     return b;
 }
 
+/* Is the clock true UTC? Once the internet has set it (a mark is kept on
+ * the card), or once a zone was picked over a clock that kept local time.
+ * Before that the R1's clock is whatever its owner set: local time, read
+ * as if it were UTC. Picking Jerusalem then showed the time two hours on. */
+#define TZ_TRUE_MARK ROCKBOX_DIR "/sloppy/clock-utc"
+static bool tz_clock_marked;             /* known this run, whether or not the mark could be written */
+static bool tz_clock_true(void) { return wf_ntp_done || tz_clock_marked || file_exists(TZ_TRUE_MARK); }
+static void tz_clock_mark(void)
+{
+    tz_clock_marked = true;
+    int fd = open(TZ_TRUE_MARK, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0) close(fd);
+}
 static void tz_pick_cb(lv_event_t *e)
 {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
+    time_t now = time(NULL);
+    tz_apply();
+    long was = localtime(&now)->tm_gmtoff;
     strlcpy((char *)global_settings.sloppy_timezone, tz_zones[i], sizeof global_settings.sloppy_timezone);
     tz_apply();
+    long is = localtime(&now)->tm_gmtoff;
+    if (!tz_clock_true() && is != was)
+    {
+        /* the time shown was right: keep it, and make the clock true UTC under the zone picked */
+        bool ok = sl_net_clock_shift(was - is);
+        sl_log("clock: kept the time shown through the zone change (%+ld s): %s", was - is, ok ? "ok" : "FAILED");
+        if (ok) tz_clock_mark();
+    }
     if (settings_save() != 0) toast_warn("Could not save settings");
     statusbar_update();
     if (tz_row) lv_label_set_text(lv_obj_get_child(tz_row, 1), tz_row_text());

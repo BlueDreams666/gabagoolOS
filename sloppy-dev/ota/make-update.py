@@ -85,11 +85,17 @@ def build(a):
         'channel': 'stable',
         'zip': {'url': '', 'size': len(zb), 'sha256': hashlib.sha256(zb).hexdigest()},
         'files': [{'path': p, 'size': len(put[p]), 'sha256': hashlib.sha256(put[p]).hexdigest()} for p in sorted(put)],
-        'remove': remove,
-        'notes': notes,
         'needs_boot_menu': bool(a.boot_menu),
         'next_key': '',
     }
+    # Left out when empty: players up to 1.2.3 read an empty list or object as a broken
+    # manifest and refuse the update. Without the keys they take it.
+    # --empty-lists writes them all the same: an update those players must go on refusing
+    # (one whose install has not been tried on a player yet).
+    if remove or a.empty_lists:
+        man['remove'] = remove
+    if notes or a.empty_lists:
+        man['notes'] = notes
     with open(a.out + '.manifest.json', 'wb') as f:
         f.write(json.dumps(man, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
     print(f'{a.out}.manifest.json: {len(put)} files, {len(remove)} to remove; payload {len(zb)} bytes')
@@ -149,6 +155,7 @@ def main():
         p.add_argument('--notes')
         p.add_argument('--build-date')
         p.add_argument('--boot-menu', action='store_true')
+        p.add_argument('--empty-lists', action='store_true')
         p.add_argument('-o', dest='out', required=True)
         if name == 'all':
             p.add_argument('--key', required=True)

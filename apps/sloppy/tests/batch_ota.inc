@@ -366,8 +366,81 @@ static int ot_post(const void *b, size_t n, size_t send_n, char *answer, size_t 
     return atoi(answer + 9);
 }
 
+/* GitHub's answer to a release's "latest/download" link, as measured (29 Nov): a 302
+ * with 5.6 KB of head, one line of it over 4 KB, and a Location of 900 letters on
+ * another host. The client's 4 KB head and 600-letter Location ended every check. */
+static int ot_gh_lfd, ot_gh_port;
+static void *ot_gh_server(void *unused)
+{
+    (void)unused;
+    for (int turn = 0; turn < 4; turn++)   /* latest, asset, latest again (refused there), one to end on */
+    {
+        int c = accept(ot_gh_lfd, NULL, NULL);
+        if (c < 0) break;
+        char req[4096];
+        ssize_t n = recv(c, req, sizeof req - 1, 0);
+        req[n > 0 ? n : 0] = '\0';
+        static char out[12000];
+        int o = 0;
+        if (!strncmp(req, "GET /latest", 11))
+        {
+            o += snprintf(out + o, sizeof out - o, "HTTP/1.1 302 Found\r\nContent-Security-Policy: ");
+            for (int i = 0; i < 4200; i++) out[o++] = "default-src 'none'; "[i % 20];
+            o += snprintf(out + o, sizeof out - o, "\r\nVary: X-PJAX\r\nX-Padding: ");
+            for (int i = 0; i < 900; i++) out[o++] = 'p';
+            o += snprintf(out + o, sizeof out - o, "\r\nLocation: http://localhost:%d/asset?sig=", ot_gh_port);
+            for (int i = 0; i < 880; i++) out[o++] = "abcdefghij"[i % 10];
+            o += snprintf(out + o, sizeof out - o, "\r\nContent-Length: 0\r\n\r\n");
+        }
+        else if (!strncmp(req, "GET /asset?sig=", 15) && strlen(req) > 880)
+            o = snprintf(out, sizeof out, "HTTP/1.1 200 OK\r\nContent-Length: 27\r\n\r\nGBFEED1\nversion 9.9\nthe end");
+        else o = snprintf(out, sizeof out, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        send(c, out, (size_t)o, 0);
+        close(c);
+    }
+    return NULL;
+}
+struct ot_fb { char *b; size_t cap, len; };
+static bool ot_fb_sink(void *ctx, const char *d, size_t n)
+{
+    struct ot_fb *f = ctx;
+    if (n > f->cap - 1 - f->len) n = f->cap - 1 - f->len;
+    memcpy(f->b + f->len, d, n);
+    f->len += n;
+    f->b[f->len] = '\0';
+    return true;
+}
+static void ot_github_shape(void)
+{
+    ot_gh_lfd = sb_listen(&ot_gh_port);
+    assert(!listen(ot_gh_lfd, 4));
+    pthread_t th;
+    assert(!pthread_create(&th, NULL, ot_gh_server, NULL));
+    int (*kept)(struct sl_net_req *) = sl_net_req_fake;
+    sl_net_req_fake = NULL;               /* the client itself, to the server above */
+    char url[80], t[256] = "";
+    snprintf(url, sizeof url, "http://127.0.0.1:%d/latest/download/feed.txt", ot_gh_port);
+    struct ot_fb fb = { t, sizeof t, 0 };
+    struct sl_net_req r;
+    memset(&r, 0, sizeof r);
+    r.method = "GET"; r.url = url; r.ua = "GabagoolOS/test"; r.timeout_ms = 5000; r.sink = ot_fb_sink; r.ctx = &fb;
+    int status = sl_net_http_req(&r);
+    assert(status == 200 && !strcmp(t, "GBFEED1\nversion 9.9\nthe end"));
+    /* a request that carries a sign-in still goes nowhere but its own host */
+    r.headers = "Authorization: Token secret\r\n";
+    fb.len = 0; t[0] = '\0';
+    assert(sl_net_http_req(&r) == 310 && !t[0]);
+    /* the server.s last turn */
+    r.headers = NULL; snprintf(url, sizeof url, "http://127.0.0.1:%d/none", ot_gh_port);
+    assert(sl_net_http_req(&r) == 404);
+    pthread_join(th, NULL);
+    close(ot_gh_lfd);
+    sl_net_req_fake = kept;
+    printf("PASS: updates: a redirect shaped like GitHub's (5.6 KB of head, a 900-letter link to another host) is followed; one with a sign-in is not.\n");
+}
 static void ot_tests(void)
 {
+    ot_github_shape();
     struct sl_ota_status s;
     char p[600], ans[512];
     ot_sh("rm -rf " OT_W " && mkdir -p " OT_W " '%s/.rockbox' '%s/Playlists'", sim_root_dir, sim_root_dir);
@@ -403,6 +476,24 @@ static void ot_tests(void)
     sl_ota_test_reset();
     ot_keys();
     printf("PASS: ota: no OpenSSL with Ed25519: refused, the page says so.\n");
+
+    /* ---- as the release script writes it: nothing to remove, no notes. An empty list or
+     * object was read as a broken manifest, and every real update was refused on the R1
+     * (the tests' own always had a file to remove and notes). */
+    {
+        char *m1 = ot_sub(ot_man, "\"remove\":[\".rockbox/codecs/ota_gone.codec\"]", "\"remove\":[]");
+        char *n0 = strstr(m1, "\"notes\":{"), *n1 = n0 ? strchr(n0, '}') : NULL;
+        assert(strstr(m1, "\"remove\":[]") && n0 && n1);
+        memmove(n0 + 9, n1, strlen(n1) + 1);              /* "notes":{} */
+        assert(strstr(m1, "\"notes\":{}"));
+        ot_card_old();
+        ot_drop("GabagoolOS 1.1.gbupdate", m1, 0);
+        s = ot_scan();
+        if (s.state != SL_OTA_FOUND) printf("ota: empty remove and notes: state %d why %d\n", s.state, s.why);
+        assert(s.state == SL_OTA_FOUND && s.files >= 1);
+        free(m1);
+        printf("PASS: ota: a manifest with nothing to remove and no notes, as every release has, is taken.\n");
+    }
 
     /* ---- the broken ones: each rejected, nothing on the card changed */
     {
@@ -807,8 +898,18 @@ static void ot_tests(void)
         ot_net_feed = "<html>404</html>";
         sl_ota_check_online(); s = ot_net_wait();
         assert(s.net == SL_OTA_NET_FAILED && s.state == SL_OTA_NONE);
-        for (int i = 0; i < 4; i++) { up_poll(); frame(100); }
-        assert(has_text(lv_screen_active(), "Couldn't reach the update server"));
+        /* said as the server's fault only when on a network; off one, as that */
+        { bool was = wf_st.connected;
+          wf_st.connected = true;
+          for (int i = 0; i < 4; i++) { up_poll(); frame(100); }
+          assert(has_text(lv_screen_active(), "Couldn't reach the update server"));
+          sl_ota_check_online(); s = ot_net_wait();
+          /* the Wi-Fi tick may put its own word back between frames: said false, then drawn at once */
+          for (int i = 0; i < 4; i++) { up_poll(); frame(100); }
+          wf_st.connected = false; up_seq--; up_shape = -1; up_poll();   /* the page redraws when its shape changes */
+          assert(s.net == SL_OTA_NET_FAILED && has_text(lv_screen_active(), "Join a Wi-Fi network first") &&
+                 !has_text(lv_screen_active(), "Couldn't reach the update server"));
+          wf_st.connected = was; }
         ot_net_feed = feed;
         /* a damaged file from the internet: refused by its signature, as one from anywhere */
         sl_ota_check_online(); s = ot_net_wait();

@@ -387,6 +387,8 @@ bool sl_net_wifi_forget(const char *ssid)
     return true;
 }
 bool sl_net_ntp(void) { return false; }
+long sl_net_clock_shifted;               /* the simulator's: what the clock was last moved by */
+bool sl_net_clock_shift(long secs) { sl_net_clock_shifted = secs; return true; }
 /* the pretend internet: an AutoEq index with one pair of headphones, and their profile */
 char sl_net_demo_url[512];                /* the last address asked for, for the tests */
 const char *sl_net_demo_fail;            /* an address with this in it does not answer */
@@ -855,6 +857,18 @@ bool sl_net_wifi_forget(const char *ssid)
     if (!wpa_ok("remove_network", id, NULL, NULL)) return false;
     wpa_ok("set", "update_config", "1", NULL);
     return wpa_ok("save_config", NULL, NULL, NULL);
+}
+
+/* The system clock moved by secs, and the hardware clock with it. For a
+ * clock that was keeping local time when a time zone is first picked. */
+bool sl_net_clock_shift(long secs)
+{
+    struct timeval tv;
+    if (gettimeofday(&tv, NULL)) return false;
+    tv.tv_sec += secs;
+    if (settimeofday(&tv, NULL)) return false;
+    net_sh(NULL, 0, 5000, "hwclock -w --utc >/dev/null 2>&1");
+    return true;
 }
 
 bool sl_net_ntp(void)
@@ -4408,14 +4422,19 @@ static int nr_connect(const char *host, const char *port, struct sl_net_req *r)
 #endif
     return s;
 }
-int sl_net_http_req(struct sl_net_req *r)
+/* The answer's head: GitHub's redirects carry 5.6 KB of it (a 4 KB
+ * Content-Security-Policy line among them) and a Location of 900 letters
+ * to another host. 4 KB of head and 600 of Location ended every software
+ * update check here before it began. */
+#define NR_HEAD_MAX (16 * 1024)
+static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
 {
     r->date = 0;
     r->https_failed = false;
 #if defined(SIMULATOR) || defined(SLOPPY_NET_TEST)
     if (sl_net_req_fake) return sl_net_req_fake(r);
 #endif
-    char at[1024];
+    char at[2048];
     if (snprintf(at, sizeof at, "%s", r->url) >= (int)sizeof at) return -1;
     char first_host[200] = "";
     for (int hop = 0; hop < 4; hop++)
@@ -4436,7 +4455,9 @@ int sl_net_http_req(struct sl_net_req *r)
         if (host[0] == '[') { memmove(host, host + 1, strlen(host)); char *e = strchr(host, ']'); if (e) *e = '\0'; }
         /* the sign-in goes nowhere but where it was meant for */
         if (!first_host[0]) snprintf(first_host, sizeof first_host, "%s", host);
-        else if (strcasecmp(first_host, host)) return 310;
+        /* a request that carries no sign-in may follow a redirect to another
+         * host (a release's file is served from GitHub's storage) */
+        else if (strcasecmp(first_host, host) && r->headers && r->headers[0]) return 310;
         const char *path = slash ? slash : "/";
         struct nr_conn c = { -1, NULL };
 #ifdef NET_DEMO
@@ -4475,7 +4496,7 @@ int sl_net_http_req(struct sl_net_req *r)
         memset(head, 0, sizeof head);     /* it held the token */
         if (!sent) { nr_close(&c); return -1; }
         /* the head of the answer, then the body as it comes */
-        char buf[4096], hd[4096];
+        char buf[4096];
         size_t got = 0;
         int quiet = 0, status = 0;
         ssize_t k = 0;
@@ -4483,14 +4504,14 @@ int sl_net_http_req(struct sl_net_req *r)
         while (!end)
         {
             if (r->stop && *r->stop) { nr_close(&c); return -1; }
-            k = nr_recv(&c, hd + got, sizeof hd - 1 - got);
+            k = nr_recv(&c, hd + got, hd_cap - 1 - got);
             if (k == -2) { if (++quiet * 1000 >= r->timeout_ms) break; continue; }
             if (k <= 0) break;
             quiet = 0;
             got += (size_t)k;
             hd[got] = '\0';
             end = strstr(hd, "\r\n\r\n");
-            if (!end && got + 1 >= sizeof hd) break;
+            if (!end && got + 1 >= hd_cap) break;
         }
         if (!end) { nr_close(&c); return -1; }
         *end = '\0';
@@ -4499,7 +4520,7 @@ int sl_net_http_req(struct sl_net_req *r)
         struct nr_body b;
         memset(&b, 0, sizeof b);
         b.want = -1;
-        char loc[600] = "";
+        char loc[1600] = "";
         for (char *l = strstr(hd, "\r\n"); l; l = strstr(l + 2, "\r\n"))
         {
             const char *v = l + 2;
@@ -4517,7 +4538,7 @@ int sl_net_http_req(struct sl_net_req *r)
         if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && loc[0])
         {
             nr_close(&c);
-            char next[1024];
+            char next[2048];
             if (!strncasecmp(loc, "http://", 7) || !strncasecmp(loc, "https://", 8)) snprintf(next, sizeof next, "%s", loc);
             else if (loc[0] == '/') snprintf(next, sizeof next, "%.*s%s", (int)(h - at + hl), at, loc);
             else return status;
@@ -4542,6 +4563,14 @@ int sl_net_http_req(struct sl_net_req *r)
         return status ? status : -1;
     }
     return -1;
+}
+int sl_net_http_req(struct sl_net_req *r)
+{
+    char *hd = malloc(NR_HEAD_MAX);
+    if (!hd) return -1;
+    int status = nr_http_req(r, hd, NR_HEAD_MAX);
+    free(hd);
+    return status;
 }
 
 /* the first line of wget's report that says what went wrong */

@@ -197,6 +197,7 @@ struct sl_net_req {
     bool https_failed;
 };
 int sl_net_http_req(struct sl_net_req *r);
+bool sl_net_clock_shift(long secs);       /* the clock, system and hardware, moved by secs */
 #if defined(SIMULATOR) || defined(SLOPPY_NET_TEST)
 extern int (*sl_net_req_fake)(struct sl_net_req *r);   /* the tests' own answers (NULL: the socket) */
 #endif

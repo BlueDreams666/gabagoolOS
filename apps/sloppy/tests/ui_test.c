@@ -12060,6 +12060,25 @@ int main(void) {
         page_pop();frame(500);global_settings.hiby_charge_limit_voltage=0;
         tz_page();frame(500);shot("time-zones.ppm");page_pop();frame(500);
         global_settings.sloppy_timezone[0]='\0';tz_apply();
+        {   /* A zone picked over a clock the internet never set: the clock was keeping the
+             * local time its owner set, so the time shown stays and the clock is moved to
+             * true UTC under the new zone (Jerusalem showed two hours on). Once true, a
+             * zone change moves the time shown, not the clock. */
+            extern long sl_net_clock_shifted;
+            bool ntp=wf_ntp_done;wf_ntp_done=false;tz_clock_marked=false;sim_remove(TZ_TRUE_MARK);
+            int jer=-1,lon=-1;for(int i=0;i<(int)(sizeof tz_zones/sizeof tz_zones[0]);i++){if(!strcmp(tz_zones[i],"Asia/Jerusalem"))jer=i;if(!strcmp(tz_zones[i],"UTC"))lon=i;}
+            assert(jer>=0&&lon>=0&&!tz_clock_true());
+            lv_event_t ev;memset(&ev,0,sizeof ev);
+            /* from UTC, as an R1 with no zone picked reads its clock (this Mac's own zone otherwise) */
+            strlcpy((char*)global_settings.sloppy_timezone,"UTC",sizeof global_settings.sloppy_timezone);tz_apply();
+            sl_net_clock_shifted=0;tz_page();frame(300);ev.user_data=(void*)(intptr_t)jer;tz_pick_cb(&ev);frame(400);
+            assert(sl_net_clock_shifted==-7200||sl_net_clock_shifted==-10800);   /* winter or summer time */
+            assert(tz_clock_true()&&!strcmp((const char*)global_settings.sloppy_timezone,"Asia/Jerusalem"));
+            sl_net_clock_shifted=0;tz_page();frame(300);ev.user_data=(void*)(intptr_t)lon;tz_pick_cb(&ev);frame(400);
+            assert(sl_net_clock_shifted==0&&!strcmp((const char*)global_settings.sloppy_timezone,"UTC"));
+            sim_remove(TZ_TRUE_MARK);tz_clock_marked=false;wf_ntp_done=ntp;global_settings.sloppy_timezone[0]='\0';tz_apply();
+            printf("PASS: time zone: picked over a clock never set from the internet, the time shown is kept; after that the zone moves it.\n");
+        }
 
         /* output card */
         sound_page();frame(500);lv_obj_scroll_to_y(lv_obj_get_child(pages[npages-1],1),900,LV_ANIM_OFF);frame(300);

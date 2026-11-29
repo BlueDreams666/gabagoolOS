@@ -429,13 +429,18 @@ static bool man_add(struct ota_man *m, int *cap, const char *path, uint64_t size
 /* E_OK, E_NOTOURS (not our manifest) or E_PATH (a file it may not write) */
 static int man_parse(const char *b, size_t n, const char *lang, struct ota_man *m)
 {
+    /* An empty list or object ("remove":[], "notes":{}) has its closing
+     * bracket put back (j.p--) for the check after its loop. Without that
+     * the check asked for a second one, and every manifest the release
+     * script makes was refused as not ours: no R1 on 1.2 to 1.2.3 could
+     * take an update (29 Nov, the first one tried on a player). */
     memset(m, 0, sizeof *m);
     struct js j = { b, b + n, false };
     int cap = 0, why = SL_OTA_OK;
     bool files_seen = false;
     char key[32], path[OTA_PATH_MAX + 8], hex[80];
     if (!js_is(&j, '{')) return SL_OTA_E_NOTOURS;
-    if (!js_is(&j, '}')) do
+    if (js_is(&j, '}')) j.p--; else do
     {
         if (!js_str(&j, key, sizeof key) || !js_is(&j, ':')) break;
         if (!strcmp(key, "product")) js_str(&j, m->product, sizeof m->product);
@@ -445,7 +450,7 @@ static int man_parse(const char *b, size_t n, const char *lang, struct ota_man *
         else if (!strcmp(key, "needs_boot_menu")) js_bool(&j, &m->boot_menu);
         else if (!strcmp(key, "zip") && js_is(&j, '{'))
         {
-            if (!js_is(&j, '}')) do
+            if (js_is(&j, '}')) j.p--; else do
             {
                 if (!js_str(&j, key, sizeof key) || !js_is(&j, ':')) break;
                 if (!strcmp(key, "size")) js_num(&j, &m->zip_size);
@@ -458,7 +463,7 @@ static int man_parse(const char *b, size_t n, const char *lang, struct ota_man *
         {
             bool rem = key[0] == 'r';
             files_seen |= !rem;
-            if (!js_is(&j, ']')) do
+            if (js_is(&j, ']')) j.p--; else do
             {
                 uint64_t size = 0;
                 uint8_t sha[32];
@@ -467,7 +472,7 @@ static int man_parse(const char *b, size_t n, const char *lang, struct ota_man *
                 if (rem) js_str(&j, path, sizeof path);
                 else if (js_is(&j, '{'))
                 {
-                    if (!js_is(&j, '}')) do
+                    if (js_is(&j, '}')) j.p--; else do
                     {
                         if (!js_str(&j, key, sizeof key) || !js_is(&j, ':')) break;
                         if (!strcmp(key, "path")) js_str(&j, path, sizeof path);
@@ -487,7 +492,7 @@ static int man_parse(const char *b, size_t n, const char *lang, struct ota_man *
         }
         else if (!strcmp(key, "notes") && js_is(&j, '{'))
         {
-            if (!js_is(&j, '}')) do
+            if (js_is(&j, '}')) j.p--; else do
             {
                 if (!js_str(&j, key, sizeof key) || !js_is(&j, ':')) break;
                 if (!strcmp(key, lang)) js_str(&j, m->notes, sizeof m->notes);
@@ -1731,6 +1736,29 @@ static bool net_sink(void *ctx, const char *d, size_t n)
     *got += n;
     return true;
 }
+/* The feed and the update come through the system's OpenSSL, as the radio
+ * does (sl_net_http_req); the R1's own wget is tried after it. wget alone
+ * never once reached GitHub from an R1: twelve checks in the logs, twelve
+ * "no answer". Each way's result is logged. */
+struct feed_buf { char *b; size_t cap, len; };
+static bool feed_sink(void *ctx, const char *d, size_t n)
+{
+    struct feed_buf *f = ctx;
+    if (n > f->cap - 1 - f->len) n = f->cap - 1 - f->len;
+    memcpy(f->b + f->len, d, n);
+    f->len += n;
+    f->b[f->len] = '\0';
+    return true;
+}
+static int net_get_direct(const char *url, const char *ua, int timeout_ms, bool (*sink)(void *, const char *, size_t), void *ctx)
+{
+    struct sl_net_req r;
+    memset(&r, 0, sizeof r);
+    r.method = "GET"; r.url = url; r.ua = ua; r.timeout_ms = timeout_ms; r.stop = &on.stop; r.sink = sink; r.ctx = ctx;
+    int status = sl_net_http_req(&r);
+    if (status != 200) sl_log("update: online: OpenSSL gave HTTP %d%s", status, r.https_failed ? " (TLS did not start)" : "");
+    return status;
+}
 static void *net_loop(void *unused)
 {
     (void)unused;
@@ -1748,7 +1776,21 @@ static void *net_loop(void *unused)
         char ver[16], f[96];
         uint64_t sz;
         snprintf(url, sizeof url, "%s%s", SL_OTA_FEED_BASE, SL_OTA_FEED_NAME);
-        int status = sl_net_http_get(url, ua, t, sizeof t, NULL, 20000);
+        struct feed_buf fb = { t, sizeof t, 0 };
+        t[0] = '\0';
+        int status = net_get_direct(url, ua, 20000, feed_sink, &fb);
+        if (status != 200 && !on.stop)
+        {
+            status = sl_net_http_get(url, ua, t, sizeof t, NULL, 20000);
+            if (status != 200)
+            {
+                /* what wget said, a line of it: never logged before, so nobody knew why */
+                char why[100];
+                size_t w = strcspn(t, "\r\n");
+                snprintf(why, sizeof why, "%.*s", (int)(w < 90 ? w : 90), t);
+                sl_log("update: online: wget gave HTTP %d (%s)", status, why[0] ? why : "nothing said");
+            }
+        }
         bool ok = status == 200 && sl_ota_feed_parse(t, ver, sizeof ver, f, sizeof f, &sz);
         pthread_mutex_lock(&ota_lock);
         if (on.stop) ota.st.net = SL_OTA_NET_IDLE;
@@ -1779,7 +1821,9 @@ static void *net_loop(void *unused)
         {
             uint64_t got = 0;
             snprintf(url, sizeof url, "%s%s", SL_OTA_FEED_BASE, file);
-            int status = sl_net_http_stream(url, ua, 30000, net_sink, &got, &on.stop);
+            int status = net_get_direct(url, ua, 30000, net_sink, &got);
+            if (status != 200 && !got && !on.stop)   /* nothing came that way: the R1's wget */
+                status = sl_net_http_stream(url, ua, 30000, net_sink, &got, &on.stop);
             bool stopped = on.stop, complete = status == 200 && got == size && !stopped;
             sl_ota_upload_end(complete);
             pthread_mutex_lock(&ota_lock);
