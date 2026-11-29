@@ -115,6 +115,7 @@ static unsigned int bt_bt_playback_dev_next = 0;
 static char bt_active_codec[16];
 
 static bool bt_wait_for_bluealsa_pcm(const char *mac, int timeout_ticks);
+static void bt_diag(const char *why);
 static void bt_log_pcm_list(void);
 static bool bt_alsa_opens(const char *dev);
 static void bt_set_active_codec(const char *mac);
@@ -262,9 +263,11 @@ static int bt_wait_child(pid_t pid)
 static struct bt_reply { FILE *fp; int status; } bt_replies[4];
 static pthread_mutex_t bt_reply_lock = PTHREAD_MUTEX_INITIALIZER;
 
+volatile long hiby_bt_spawn_at;          /* CLOCK_MONOTONIC ms of the last command started */
 static FILE *bt_popen(const char *cmd, const char *mode)
 {
     int fds[2];
+    hiby_bt_spawn_at = bt_ms();
     bool reading = mode[0] == 'r';
     if (pipe2(fds, O_CLOEXEC) != 0)
     {
@@ -314,7 +317,11 @@ static FILE *bt_popen(const char *cmd, const char *mode)
         }
         close(ours);
         int status = bt_wait_child_for(pid, timed_out ? 0 : BT_READ_TIMEOUT_MS);
-        if (timed_out) hiby_debug_log("spawn: '%s' gave no answer in %d ms", cmd, BT_READ_TIMEOUT_MS);
+        if (timed_out)
+        {
+            hiby_debug_log("spawn: '%s' gave no answer in %d ms", cmd, BT_READ_TIMEOUT_MS);
+            bt_diag("a command hung");
+        }
         /* hand the reply back through a fresh pipe (fmemopen needs glibc
          * 2.22, newer than the R1's); replies are small, far under a pipe */
         int back[2];
@@ -368,6 +375,7 @@ static int bt_pclose(FILE *fp)
 
 static int bt_system_for(const char *cmd, int timeout_ms)
 {
+    hiby_bt_spawn_at = bt_ms();
     pid_t pid = vfork();
     if (pid == 0)
     {
@@ -2129,6 +2137,34 @@ bool hiby_bt_forget(const char *mac)
     return bt_ctl_run("remove", mac, "has been removed");
 }
 
+/* What the system's Bluetooth looks like, into the log: the controller
+ * (hci0 and its rfkill switch), the daemons, the kernel's last words. For
+ * a controller that went away or a bluetoothd that stopped answering;
+ * once a minute at most, and never from inside itself. */
+static void bt_diag(const char *why)
+{
+    static long last;
+    static volatile bool inside;
+    long now = bt_ms();
+    if (inside || (last && now - last < 60000)) return;
+    inside = true;
+    last = now;
+    hiby_debug_log("diag: %s", why);
+    FILE *fp = bt_popen("echo \"hci: $(ls /sys/class/bluetooth 2>&1 | tr '\\n' ' ')\"; hciconfig 2>&1 | head -n 4; "
+                        "for f in /sys/class/rfkill/rfkill*; do [ -e \"$f\" ] && echo \"rfkill: $(cat $f/name) $(cat $f/type) "
+                        "soft=$(cat $f/soft) hard=$(cat $f/hard)\"; done 2>/dev/null; "
+                        "ps 2>/dev/null | grep -E 'bluetoothd|hciattach|patchram|bluealsa|bt_|bluetoothctl' | grep -v grep; "
+                        "dmesg 2>/dev/null | grep -iE 'bluetooth|hci|bcm|brcm' | tail -n 6", "r");
+    char line[200];
+    for (int n = 0; fp && n < 28 && fgets(line, sizeof(line), fp); n++)
+    {
+        bt_trim(line);
+        if (line[0]) hiby_debug_log("diag: %s", line);
+    }
+    if (fp) bt_pclose(fp);
+    inside = false;
+}
+
 bool hiby_bt_scan_start(void)
 {
     if (bt_embedded_scan) return true;
@@ -2139,6 +2175,13 @@ bool hiby_bt_scan_start(void)
      * Fast Pair) were found, and paired, as LE devices with no audio */
     fprintf(bt_embedded_scan, "menu scan\ntransport bredr\nback\nscan on\n");
     fflush(bt_embedded_scan);
+    /* one R1 (HiBy 2.0, Broadcom) lost its controller as a search began */
+    bt_sleep(HZ / 3);
+    if (!bt_is_enabled())
+    {
+        hiby_debug_log("scan: the controller is not powered right after the search began");
+        bt_diag("controller gone at scan start");
+    }
     return true;
 }
 

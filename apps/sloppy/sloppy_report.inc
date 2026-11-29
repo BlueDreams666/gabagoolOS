@@ -126,9 +126,21 @@ static void lag_audio(void)
     char a[32];
     /* the decoded music low: the decoder was starved here (the UI, the card);
      * not low: the output or the Bluetooth link lost it on the way */
-    sl_log("lag: %u audio underrun%s (%u in all), %u Hz, music buffer %s, doing %s; %s, %ld KiB free", d, d == 1 ? "" : "s",
+    /* what else ran just before: the card's flush, a Bluetooth command */
+    long bt_ago = -1;
+#if defined(HIBY_LINUX) && !defined(SIMULATOR)
+    if (hiby_bt_spawn_at)
+    {
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        bt_ago = t.tv_sec * 1000L + t.tv_nsec / 1000000L - hiby_bt_spawn_at;
+    }
+#endif
+    sl_log("lag: %u audio underrun%s (%u in all), %u Hz, music buffer %s, doing %s; %s, %ld KiB free; "
+           "card flushed %u ms ago in %u ms, a Bluetooth command %ld ms ago, screen %s", d, d == 1 ? "" : "s",
            x, pcm_alsa_get_rate(), pcmbuf_is_lowdata() ? "low" : "not low", sl_doing, lag_audio_now(a, sizeof a),
-           sl_mem_available_kb());
+           sl_mem_available_kb(), (unsigned)(sl_ms() - card_sync_at), (unsigned)card_sync_took, bt_ago,
+           wallpaper_screen_dark ? "off" : "on");
 }
 
 /* Tap to sound: from a play, a resume, a skip or a list started to the

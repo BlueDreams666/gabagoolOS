@@ -142,6 +142,7 @@ bool bt_is_connected_fast(void);
 bool bt_is_routed_fast(void);
 /* set while SloppyOS runs: it picks and sends the Bluetooth volume itself */
 extern volatile bool hiby_bt_volume_by_ui;
+extern volatile long hiby_bt_spawn_at;   /* CLOCK_MONOTONIC ms of the last Bluetooth command started; 0 none */
 bool bt_autoconnection_route_to_bluetooth(char active_mac[18], bool bt_on);
 void bt_route_to_local(void);
 

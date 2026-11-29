@@ -170,6 +170,10 @@ static pthread_mutex_t bt_absvol_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t bt_absvol_cond = PTHREAD_COND_INITIALIZER;
 static bool bt_absvol_started, bt_absvol_failing;
 static int bt_absvol_want = -1;
+#ifndef BT_ABSVOL_GAP_MS
+#define BT_ABSVOL_GAP_MS 150             /* between two steps sent: time for the device to act on one */
+#endif
+static struct timespec bt_absvol_sent;   /* when the last step went out (monotonic) */
 static char bt_absvol_want_mac[18];
 
 static void *hiby_bt_absvol_thread(void *arg)
@@ -180,6 +184,24 @@ static void *hiby_bt_absvol_thread(void *arg)
     {
         while (bt_absvol_want < 0)
             pthread_cond_wait(&bt_absvol_cond, &bt_absvol_lock);
+        /* A held key or a drag left a new step every 40 ms or so, each sent
+         * the moment the last was answered. A speaker that takes a moment to
+         * act on one (AVRCP absolute volume) was still busy when the next
+         * came, and only moved once they stopped: at the release. So a step
+         * waits until BT_ABSVOL_GAP_MS after the last one sent, and what is
+         * sent then is the newest. */
+        {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            long since = (now.tv_sec - bt_absvol_sent.tv_sec) * 1000L + (now.tv_nsec - bt_absvol_sent.tv_nsec) / 1000000L;
+            if (bt_absvol_sent.tv_sec && since >= 0 && since < BT_ABSVOL_GAP_MS)
+            {
+                pthread_mutex_unlock(&bt_absvol_lock);
+                usleep((useconds_t)(BT_ABSVOL_GAP_MS - since) * 1000);
+                pthread_mutex_lock(&bt_absvol_lock);
+                if (bt_absvol_want < 0) continue;   /* the route changed meanwhile */
+            }
+        }
         int step = bt_absvol_want;
         char mac[18];
         snprintf(mac, sizeof(mac), "%s", bt_absvol_want_mac);
@@ -206,13 +228,14 @@ static void *hiby_bt_absvol_thread(void *arg)
             pthread_mutex_unlock(&bt_absvol_lock);
             ok = hiby_send_bt_absvol(mac, step);
             pthread_mutex_lock(&bt_absvol_lock);
+            clock_gettime(CLOCK_MONOTONIC, &bt_absvol_sent);
         }
         /* Not taken: the next change sends again, even the same step -
          * unless a newer step or another route came while this was out. */
         if (!ok && bt_absvol_want < 0 && gen == bt_absvol_gen)
             bt_absvol_last_step = -1;
-        if (ok && bt_absvol_want < 0)   /* the step a drag or presses settled on */
-            hiby_debug_log("volume: sent Bluetooth step %d", step);
+        if (ok)                         /* every step sent, a few a second at most: a drag's are told from its last */
+            hiby_debug_log("volume: sent Bluetooth step %d%s", step, bt_absvol_want < 0 ? "" : " (more coming)");
         if (ok == bt_absvol_failing)
         {
             bt_absvol_failing = !ok;

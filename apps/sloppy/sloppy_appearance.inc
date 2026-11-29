@@ -66,7 +66,7 @@ static bool wallpaper_custom_load(void)
     {
         free(px);
         wall_custom_failed = true;           /* until a new one is made */
-        sl_log("wallpaper: your picture could not be read");
+        sl_log("wallpaper: your picture could not be read (%s)", fd < 0 ? "no file" : !px ? "no memory" : "cut short");
         return false;
     }
     wall_custom_px = px;

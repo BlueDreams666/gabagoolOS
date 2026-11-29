@@ -3813,11 +3813,28 @@ int main(void) {
         { lv_event_t ev; memset(&ev, 0, sizeof ev); ev.user_data = (void *)FM_KEEP_BOTH; fm_conflict_cb(&ev); } frame(600);
         assert(fake_equals(AU_KITE "/New folder/notes.txt", "older notes") && fake_find(AU_KITE "/New folder/notes 2.txt") >= 0 && fake_find(AU_KITE "/notes.txt") < 0);
         assert(pages[npages - 1] == v->page && lbf_log_has("files: moved"));
+        /* A list read again while scrolled (after a move or copy out of a long
+         * folder): emptying it scrolls it to its top, and that event must not
+         * make rows in the host just deleted (it froze an R1 for good). */
+        lv_obj_scroll_to_y(v->body, 300, LV_ANIM_OFF); frame(50);
+        fm_reload(v); frame(100);
+        assert(v->host && lv_obj_is_valid(v->host));
+        for (int sl = 0; sl < FM_SLOTS; sl++) assert(!v->rows[sl] || (lv_obj_is_valid(v->rows[sl]) && lv_obj_get_parent(v->rows[sl]) == v->host));
+        lv_obj_scroll_to_y(v->body, 0, LV_ANIM_OFF); frame(50);
         /* a folder into itself is refused */
         int sk = -1; for (int k = 0; k < v->n; k++) if (!strcmp(fm_name(v, k), "New folder")) sk = k;
         fm_op_start(FM_MOVE, v, &sk, 1); frame(400);
         { struct fm_view *d3 = NULL; for (int i = 0; i < MAX_PAGES; i++) if (fm_views[i] && fm_views[i]->dest) d3 = fm_views[i];
-          assert(d3); for (int k = 0; k < d3->n; k++) assert(strcmp(fm_name(d3, k), "New folder")); }   /* not offered as its own destination */
+          assert(d3); for (int k = 0; k < d3->n; k++) assert(strcmp(fm_name(d3, k), "New folder"));   /* not offered as its own destination */
+          /* Up goes to the folder above on the same page, as far as Files */
+          char above[MAX_PATH]; fm_parent(above, sizeof above, AU_KITE);
+          assert(!lv_obj_has_flag(d3->up, LV_OBJ_FLAG_HIDDEN));
+          lv_event_t ev; memset(&ev, 0, sizeof ev); ev.user_data = d3;
+          int depth = npages;
+          fm_dest_up_cb(&ev); frame(100);
+          assert(!strcmp(d3->path, above) && npages == depth && find_label(d3->page, strcmp(above, "/") ? fm_base(above) : "Files"));
+          for (int i = 0; i < 12 && strcmp(d3->path, "/"); i++) { fm_dest_up_cb(&ev); frame(50); }
+          assert(!strcmp(d3->path, "/") && lv_obj_has_flag(d3->up, LV_OBJ_FLAG_HIDDEN) && d3->n > 0); }
         fm_dest_cancel_cb(NULL); frame(600); assert(pages[npages - 1] == v->page && !fm_op.n);
         /* copy a folder: made whole through .part files, the original kept */
         int ck = -1; for (int k = 0; k < v->n; k++) if (!strcmp(fm_name(v, k), "New folder")) ck = k;

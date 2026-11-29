@@ -46,6 +46,7 @@ S="$BT_STATE"
 SINK=/org/bluealsa/hci0/dev_AA_BB_CC_DD_EE_01/a2dpsnk/source
 case "$1" in
 list-pcms) # "flaky": every other answer comes back empty, as BlueALSA does while busy
+           [ -f "$S/nolist" ] && exit 0   # an older system's: its PCMs are not listed this way
            if [ -f "$S/flaky" ]; then n=$(cat "$S/flaky"); echo $((n + 1)) > "$S/flaky"
                [ $((n % 2)) -eq 1 ] && exit 0; fi
            [ -f "$S/connected" ] && echo "/org/bluealsa/hci0/dev_00_1A_7D_DA_71_13/a2dpsrc/sink"

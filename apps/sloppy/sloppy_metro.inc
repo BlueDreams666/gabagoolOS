@@ -418,13 +418,21 @@ static unsigned mt_rand(void)
 static int mt_pick_album(const int *avoid, int n_avoid)
 {
     if (!sl_lib.n_albums) return -1;
-    int a = -1;
+    int a = -1, looked = 0;
     for (int tries = 0; tries < 8; tries++)
     {
         a = (int)(mt_rand() % (unsigned)sl_lib.n_albums);
         bool dup = false;
         for (int k = 0; k < n_avoid; k++) if (avoid[k] == a) dup = true;
-        if (!dup && sl_art_src(a, SL_ART_PAGE)) break;
+        if (dup) continue;
+        /* what is known of its cover first: asking the card each time held
+         * the start screen 2 s when the library came in (1,700 albums, many
+         * with no cover, eight looks a tile) */
+        int known = sl_art_state(a);
+        if (known == 1) break;
+        if (known == 0 || looked >= 2) continue;
+        looked++;
+        if (sl_art_src(a, SL_ART_PAGE)) break;
     }
     return a;
 }
@@ -1889,6 +1897,7 @@ static void mt_tick(lv_timer_t *t)
         mt.cf_pos = mt_cf_start();
         for (int k = 0; k < mt.n; k++)
             if (mt.slot[k].id == TL_ALBUMS || mt.slot[k].id == TL_COVERFLOW) mt_fill(&mt.slot[k]);
+        mt_step("the album tiles, the library in", -1);
     }
     if (mt.cf_flow_at && mt.ticks >= mt.cf_flow_at)
     {

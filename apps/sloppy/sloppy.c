@@ -277,6 +277,7 @@ static bool boot_changed;           /* a new rockbox.r1 came over USB: restart i
 static bool log_started;            /* the previous log was rotated out this boot */
 #define DB_USB_NOTE "/tmp/sloppy-usb-was-on"   /* USB mode was on: update the library (sloppy_dbupdate.inc) */
 static volatile bool log_held;      /* USB mode: the card is being handed to the computer */
+static volatile uint32_t card_sync_at, card_sync_took;   /* the card's last flush: when (sl_ms) and how long */
 static unsigned log_dropped;        /* lines that came while it was held, past log_away */
 /* ...the first 8 KB of them, written once the card is back */
 static char log_away[8192];
@@ -9526,11 +9527,14 @@ static void sl_card_sync(uint32_t now)
     if (log_held || now - synced_at < 10000) return;
     synced_at = now;
     int fd = log_fd;
+    uint32_t t0 = sl_ms();
 #ifdef SYS_syncfs
     if (fd >= 0) syscall(SYS_syncfs, fd);
 #else
     if (fd >= 0) sync();
 #endif
+    card_sync_at = t0;
+    card_sync_took = sl_ms() - t0;
 }
 static void *sl_watchdog(void *arg)
 {

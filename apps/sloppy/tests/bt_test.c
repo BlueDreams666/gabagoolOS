@@ -644,6 +644,24 @@ int main(void)
     assert(hiby_bt_connect(&phones) && bt_connected_cache && bt_is_connected_fast());
     printf("PASS: a connect that routes reports success while BlueALSA is flaky.\n");
 
+    /* An older system (HiBy 1.6): bluealsa-cli lists no PCM for connected
+     * headphones. ALSA itself is asked: the route is made when the device
+     * opens, and not when it does not. */
+    hiby_bt_disconnect(); hiby_bt_take_audio_pause(); bt_dropped_mac[0] = '\0';
+    state("nolist", true);
+    bt_stub_pcm_opens = 0; bt_stub_pcm_asked = 0;
+    bool unlisted = hiby_bt_connect(&phones);
+    assert(!unlisted && !hiby_pcm_get_bt_mac() && bt_stub_pcm_asked > 0);
+    hiby_bt_disconnect(); hiby_bt_take_audio_pause(); bt_dropped_mac[0] = '\0';
+    bt_stub_pcm_opens = 1;
+    unlisted = hiby_bt_connect(&phones);
+    assert(unlisted && hiby_pcm_get_bt_mac());
+    state("nolist", false);
+    bt_stub_pcm_opens = 0;
+    hiby_bt_disconnect(); hiby_bt_take_audio_pause(); bt_dropped_mac[0] = '\0';
+    assert(hiby_bt_connect(&phones) && hiby_pcm_get_bt_mac());   /* and listed again, as before */
+    printf("PASS: headphones BlueALSA does not list are routed when their ALSA device opens, not otherwise.\n");
+
     /* the classic menus run on a Rockbox thread: the pause happens there */
     state_int("fail", 0);
     assert(hiby_bt_connect(&phones));

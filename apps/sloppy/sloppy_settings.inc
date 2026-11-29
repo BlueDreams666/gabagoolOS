@@ -2836,13 +2836,16 @@ static void settings_startup(void)
     sl_text_step = global_settings.sloppy_text_size;
     if (sl_text_step < 0 || sl_text_step >= SL_TEXT_STEPS) sl_text_step = 0;
     wifi_startup();
+    sloppy_boot_mark("wifi");            /* this step took 1.6 s of a start (26 Nov): which part? */
     if (scr_any()) scr_apply();
     sl_out_volume_startup();
     sl_bt_volume_startup();
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR)
     sl_bt_startup();                     /* left on: back on, and the last headphones looked for */
 #endif
+    sloppy_boot_mark("bluetooth");
     tone_apply_all();                    /* Tone tuning and the EQ's preamp ride on what Rockbox set up */
+    sloppy_boot_mark("tone");
     if (global_settings.sloppy_boot_volume >= 0)
     {
         global_status.volume = vol_from_pct(global_settings.sloppy_boot_volume);

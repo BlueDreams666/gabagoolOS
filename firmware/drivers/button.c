@@ -53,6 +53,7 @@
 #endif
 #if defined(HAVE_HIBY_BLUETOOTH) && !defined(SIMULATOR) && !defined(BOOTLOADER)
 #include "hiby_bluetooth.h"
+#include "pcm.h"
 const char *hiby_pcm_get_bt_mac(void);
 bool hiby_pcm_bt_output_lost(void);
 bool button_add_input_device(int i);
@@ -189,8 +190,12 @@ static void check_audio_peripheral_state(void)
     bool bt_lost = hiby_pcm_bt_output_lost();
     if (bt_can_autoconnect() && (bt_lost || TIME_BEFORE(current_tick, get_last_devices_event() + 5*HZ)) && TIME_AFTER(current_tick, last_bt_event_check + HZ/2))
     {
-        bool bt_connected = !bt_lost && bt_is_connected_fast();
         const char *bt_mac = hiby_pcm_get_bt_mac();
+        /* With music going out to the headphones the link is known good,
+         * and its end shows as the output failing (bt_lost). Asking BlueALSA
+         * starts bluealsa-cli twice a second for 5 s after any device event,
+         * each a call into the daemon that is encoding the music. */
+        bool bt_connected = !bt_lost && ((bt_mac && pcm_is_playing()) || bt_is_connected_fast());
         /* BlueALSA's list comes back empty now and then while audio plays,
          * and for a while after a fresh pairing (the link renegotiates; on
          * the R1 that bounced every new pair to the jack, pausing): gone is

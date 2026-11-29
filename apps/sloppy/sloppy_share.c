@@ -20,6 +20,10 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/select.h>
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -887,6 +891,11 @@ static void *sh_conn_thread(void *arg)
 {
     struct sh_job job = *(struct sh_job *)arg;
     free(arg);
+#ifdef __linux__
+    /* after the music and the UI: four uploads at once on the R1's one core
+     * left them short of it */
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+#endif
     struct sh_conn c;
     memset(&c, 0, sizeof c);
     c.fd = job.fd;

@@ -1091,9 +1091,11 @@ static void uq_more_tick(lv_timer_t *t)
     /* still, and not coasting from a flick: a little at a time */
     if (g_state == G_IDLE && !lv_anim_count_running() && lv_tick_elaps(uq_scrolled_at) > 300) uq_more(2);
 }
+static bool uq_cleaning;                 /* its rows are being deleted: their pointers are not to be used */
 static void uq_more_scroll(lv_event_t *e)
 {
     (void)e;
+    if (uq_cleaning) return;
     uq_scrolled_at = lv_tick_get();
     if (lv_obj_get_scroll_bottom(uq_list) < 2 * UQ_ROW_H) uq_more(3);
 }
@@ -1266,7 +1268,12 @@ static void uq_build_rows(void)
         want += previous_scroll / UQ_ROW_H;
         if (want > uq_next_count) want = uq_next_count;
     }
+    /* lv_obj_clean scrolls a scrolled list back to its top, and that
+     * scroll's event asked for more rows after rows just deleted (the same
+     * fault froze Files, 29 Nov) */
+    uq_cleaning = true;
     lv_obj_clean(uq_list);
+    uq_cleaning = false;
     uq_hist_mark = NULL;
     q_tidy();
     int amount = playlist_amount(), cur = cur_index();
@@ -5329,14 +5336,27 @@ static void quick_panel_rebuild(void)
  * first pull does not have to allocate and lay out the whole panel. */
 static void qp_warmup(lv_timer_t *timer)
 {
+    /* In two turns, the UI drawing and taking touches between them: done
+     * in one, an R1 held its start screen 1.5 s (26 Nov). Each is timed. */
+    static int stage;
+    static uint32_t built_ms;
+    uint32_t t0 = sl_ms();
+    if (stage == 0)
+    {
+        stage = 1;
+        if (!qp) { qp_build(); built_ms = sl_ms() - t0; lv_timer_set_period(timer, 200); return; }
+    }
     lv_timer_delete(timer);
-    if (!qp) { qp_build(); qp_refresh(); }
+    stage = 0;
+    if (qp && built_ms) qp_refresh();
     /* the glass ahead of the first pull, with room for it only */
     if (!qp_glass_px && !qp_sharp_px && sl_mem_room(W * H * 4 / 1024, "the glass, ahead"))
     {
         qp_glass_px = malloc((size_t)W * H * 2);
         qp_sharp_px = malloc((size_t)W * H * 2);
     }
+    if (built_ms) sl_log("start: the pull-down panel built in %u ms, filled in %u ms", (unsigned)built_ms, (unsigned)(sl_ms() - t0));
+    built_ms = 0;
     sl_perf_memory("home warmed");
 }
 /* A touch at the top edge may become a pull. The capture is most of its

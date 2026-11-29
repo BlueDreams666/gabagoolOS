@@ -44,6 +44,7 @@ struct fm_view {
     bool dest;                           /* where a move or copy goes: folders only */
     bool partial;                        /* memory ran out while reading: some are missing */
     lv_obj_t *page, *body, *host, *rows[FM_SLOTS];
+    lv_obj_t *up;                        /* a destination's way to the folder above */
     int idx[FM_SLOTS];
     bool binding;
 };
@@ -103,6 +104,30 @@ static void fm_size(char *b, size_t n, long long bytes)
     long long tenths = bytes < 1024LL * 1024 * 1024 ? bytes * 10 / (1024 * 1024) : bytes * 10 / (1024LL * 1024 * 1024);
     snprintf(b, n, "%lld%c%lld %s", tenths / 10, dec, tenths % 10, bytes < 1024LL * 1024 * 1024 ? "MB" : "GB");
 }
+/* A file's size, asked for when it is first wanted (a row on screen, a
+ * copy): fm_read no longer asks the card about every entry. Asking was a
+ * lookup by name each, and on the card's FAT that reads the folder from
+ * its start every time: a folder of some thousand entries held the UI 4
+ * to 9 s on every open and after every move (an R1, 29 Nov). */
+static long long fm_entry_size(const struct fm_view *v, int k)
+{
+    struct fm_entry *en = &v->e[k];
+    if (en->size >= 0) return en->size;
+    char full[MAX_PATH];
+    long long sz = 0;
+    if (fm_join(full, sizeof full, v->path, fm_name(v, k)))
+    {
+        int fd = open(full, O_RDONLY);
+        if (fd >= 0)
+        {
+            off_t end = lseek(fd, 0, SEEK_END);
+            if (end > 0) sz = (long long)end;
+            close(fd);
+        }
+    }
+    en->size = sz;
+    return sz;
+}
 /* what a row says under its name */
 static void fm_line(char *b, size_t n, const struct fm_view *v, int k)
 {
@@ -114,7 +139,7 @@ static void fm_line(char *b, size_t n, const struct fm_view *v, int k)
     const char *x = strrchr(fm_name(v, k), '.');
     if (x && x != fm_name(v, k) && strlen(x + 1) < sizeof ext)
         for (int i = 0; x[i + 1]; i++) ext[i] = (char)toupper((unsigned char)x[i + 1]), ext[i + 1] = '\0';
-    fm_size(sz, sizeof sz, en->size);
+    fm_size(sz, sizeof sz, fm_entry_size(v, k));
     if (ext[0]) snprintf(b, n, "%s \xc2\xb7 %s", ext, sz);
     else strlcpy(b, sz, n);
 }
@@ -168,6 +193,7 @@ static bool fm_read(struct fm_view *v, const char *path, bool folders_only)
     v->n = v->folders = 0;
     v->pool_n = 0;
     v->partial = false;
+    if (path != v->path) strlcpy(v->path, path, sizeof v->path);   /* a size asked for later is found from it */
     DIR *d = opendir(path);
     if (!d) return false;
     struct DIRENT *en;
@@ -176,10 +202,21 @@ static bool fm_read(struct fm_view *v, const char *path, bool folders_only)
     {
         const char *nm = en->d_name;
         if (nm[0] == '.' || fm_system_name(nm)) continue;
-        struct dirinfo info = dir_get_info(d, en);
-        bool dir = (info.attribute & ATTR_DIRECTORY) != 0;
+        bool dir;
+        long long size = -1;             /* not asked yet (fm_entry_size) */
+#if defined(HIBY_LINUX) && !defined(SIMULATOR) && defined(DT_DIR)
+        /* the folder's own listing says which are folders: no lookup each */
+        if (en->d_type == DT_DIR) dir = true;
+        else if (en->d_type == DT_REG) dir = false;
+        else
+#endif
+        {
+            struct dirinfo info = dir_get_info(d, en);
+            dir = (info.attribute & ATTR_DIRECTORY) != 0;
+            size = (long long)info.size;
+        }
         if (folders_only && !dir) continue;
-        if (!fm_push(v, nm, fm_kind(nm, dir), dir ? 0 : (long long)info.size)) { v->partial = true; break; }
+        if (!fm_push(v, nm, fm_kind(nm, dir), dir ? 0 : size)) { v->partial = true; break; }
         if ((++seen & 255) == 0) yield();
     }
     closedir(d);
@@ -454,8 +491,12 @@ static void fm_empty(struct fm_view *v)
 static void fm_build(struct fm_view *v)
 {
     for (int s = 0; s < FM_SLOTS; s++) { v->rows[s] = NULL; v->idx[s] = -1; }
-    lv_obj_clean(v->body);
+    /* Before the clean: a scrolled list is scrolled back to its top by it,
+     * and that scroll's event made rows inside the host just deleted. The
+     * UI then looped for good in freed objects: a move or copy out of a
+     * scrolled folder froze the player (29 Nov). */
     v->host = NULL;
+    lv_obj_clean(v->body);
     if (!v->n) { fm_empty(v); return; }
     v->host = box(v->body);
     int files = v->n - v->folders, hh = fm_head_h();
@@ -519,6 +560,7 @@ static void fm_show_name(struct fm_view *v, const char *name)
 static void fm_menu_cb(lv_event_t *e);
 static void fm_dest_new_cb(lv_event_t *e);
 static void fm_dest_cancel_cb(lv_event_t *e);
+static void fm_dest_up_cb(lv_event_t *e);
 static void fm_dest_bar(struct fm_view *v);
 static struct fm_view *fm_open(const char *path, bool dest)
 {
@@ -555,6 +597,8 @@ static struct fm_view *fm_open(const char *path, bool dest)
     {
         header_button(p, LV_SYMBOL_CLOSE, fm_dest_cancel_cb, NULL);
         header_button(p, LV_SYMBOL_PLUS, fm_dest_new_cb, v);
+        v->up = header_button(p, LV_SYMBOL_UP, fm_dest_up_cb, v);
+        if (!strcmp(path, "/")) lv_obj_add_flag(v->up, LV_OBJ_FLAG_HIDDEN);
     }
     else more_button(p, fm_menu_cb, v);
     fm_build(v);
@@ -836,6 +880,28 @@ static void fm_dest_cancel_cb(lv_event_t *e)
     while (npages > 1 && pages[npages - 1] != fm_op.origin) page_pop();
 }
 static void fm_dest_new_cb(lv_event_t *e) { fm_name_page(lv_event_get_user_data(e), -1); }
+/* The picker opens on the folder the items are in; Back leaves it. This
+ * goes to the folder above, on the same page, up to Files itself. */
+static void fm_dest_up_cb(lv_event_t *e)
+{
+    struct fm_view *v = lv_event_get_user_data(e);
+    if (!strcmp(v->path, "/")) return;
+    char up[MAX_PATH];
+    fm_parent(up, sizeof up, v->path);
+    strlcpy(v->path, up, sizeof v->path);
+    lv_obj_t *hdr = lv_obj_get_child(v->page, 0);
+    const char *name = strcmp(up, "/") ? fm_base(up) : sl_tr("Files");
+    char low[MAX_PATH];
+    for (uint32_t i = 0; i < lv_obj_get_child_count(hdr); i++)
+    {
+        lv_obj_t *t = lv_obj_get_child(hdr, i);
+        if (lv_obj_check_type(t, &lv_label_class) && !lv_obj_has_flag(t, LV_OBJ_FLAG_USER_4))
+            lv_label_set_text(t, sl_zune() ? sl_lower(name, low, sizeof low) : name);
+    }
+    if (!strcmp(up, "/")) lv_obj_add_flag(v->up, LV_OBJ_FLAG_HIDDEN);
+    fm_reload(v);
+    lv_obj_scroll_to_y(v->body, 0, LV_ANIM_OFF);
+}
 /* the foot of a destination: what goes, and the button that sends it here */
 static void fm_dest_bar(struct fm_view *v)
 {
@@ -930,7 +996,7 @@ static bool cp_walk(const char *src, const char *dst, int depth)
     for (int k = 0; k < t.n && ok; k++)
     {
         ok = fm_join(s, sizeof s, src, fm_name(&t, k)) && fm_join(d, sizeof d, dst, fm_name(&t, k)) &&
-             cp_add(s, d, t.e[k].size, t.e[k].kind == FK_DIR);
+             cp_add(s, d, t.e[k].kind == FK_DIR ? 0 : fm_entry_size(&t, k), t.e[k].kind == FK_DIR);
         if (ok && t.e[k].kind == FK_DIR) ok = cp_walk(s, d, depth + 1);
     }
     fm_view_free_lists(&t);
@@ -1101,7 +1167,7 @@ static void fm_copy_begin(int mode)
             char parent[MAX_PATH];
             fm_parent(parent, sizeof parent, src);
             if (fm_read(&one, parent, false))
-                for (int k = 0; k < one.n; k++) if (!strcmp(fm_name(&one, k), fm_base(src))) size = one.e[k].size;
+                for (int k = 0; k < one.n; k++) if (!strcmp(fm_name(&one, k), fm_base(src))) size = fm_entry_size(&one, k);
             fm_view_free_lists(&one);
         }
         ok = cp_add(src, to, size, dir) && (!dir || cp_walk(src, to, 0));
