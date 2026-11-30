@@ -446,7 +446,8 @@ static void up_poll(void)
         if (s.state == SL_OTA_FOUND && !up_page_obj)   /* on the page it shows itself */
             notify_ex(NS_SYSTEM, NOTE_INFO, 0, NA_UPDATE, "update", "An update is ready to install. Open Settings > Software update.");
     }
-    if (s.seq == up_seq) return;
+    /* bytes coming in change no state: the bar and its line follow them all the same */
+    if (s.seq == up_seq && s.rx == up_st.rx && s.done == up_st.done) return;
     up_seq = s.seq;
     up_st = s;
     if (!up_box) return;

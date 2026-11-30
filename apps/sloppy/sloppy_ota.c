@@ -1755,6 +1755,7 @@ static int net_get_direct(const char *url, const char *ua, int timeout_ms, bool 
     struct sl_net_req r;
     memset(&r, 0, sizeof r);
     r.method = "GET"; r.url = url; r.ua = ua; r.timeout_ms = timeout_ms; r.stop = &on.stop; r.sink = sink; r.ctx = ctx;
+    r.trace = "update: online";
     int status = sl_net_http_req(&r);
     if (status != 200) sl_log("update: online: OpenSSL gave HTTP %d%s", status, r.https_failed ? " (TLS did not start)" : "");
     return status;

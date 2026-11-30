@@ -919,6 +919,20 @@ static void ot_tests(void)
         ot_wait();
         s = ot_install();
         assert(s.state == SL_OTA_REJECTED && s.why == SL_OTA_E_DAMAGED && ot_set_old() && !ot_there(".rockbox/update/incoming.gbupdate"));
+        /* bytes arriving move the bar and its line, though no state changes while they come
+         * (a 22 MB download once sat at "0.0 MB" from its first byte to its last) */
+        {
+            static char half[512 * 1024];
+            assert(sl_ota_upload_begin(1 << 20) == 0);
+            for (int i = 0; i < 2; i++) { up_poll(); frame(100); }
+            assert(up_line && up_bar && !strcmp(lv_label_get_text(up_line), "0.0 MB of 1.0 MB") && lv_bar_get_value(up_bar) == 0);
+            assert(sl_ota_upload_write(half, sizeof half));
+            up_poll(); frame(100);
+            assert(!strcmp(lv_label_get_text(up_line), "0.5 MB of 1.0 MB") && lv_bar_get_value(up_bar) == 500);
+            sl_ota_upload_end(false);
+            for (int i = 0; i < 2; i++) { up_poll(); frame(100); }
+            printf("PASS: ota: the download's bar and its megabytes follow the bytes as they come.\n");
+        }
         sl_net_http_fake = NULL;
         free(u);
         while (npages > 1) { page_pop(); frame(300); }

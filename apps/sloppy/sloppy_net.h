@@ -195,6 +195,7 @@ struct sl_net_req {
     void *ctx;
     long long date;
     bool https_failed;
+    const char *trace;                    /* set: each step of the way is logged under this name */
 };
 int sl_net_http_req(struct sl_net_req *r);
 bool sl_net_clock_shift(long secs);       /* the clock, system and hardware, moved by secs */

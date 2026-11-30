@@ -4465,7 +4465,9 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
 #else
         if (secure && !tls_load()) { r->https_failed = true; return -1; }
 #endif
+        uint32_t t0 = net_ms();
         c.s = nr_connect(host, port, r);
+        if (r->trace) sl_log("%s: %s %s after %u ms", r->trace, host, c.s < 0 ? "not reached (name or connection)" : "connected", (unsigned)(net_ms() - t0));
         if (c.s < 0) return -1;
 #ifndef NET_DEMO
         if (secure)
@@ -4480,6 +4482,7 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
                 struct timeval t1 = { 1, 0 };
                 setsockopt(c.s, SOL_SOCKET, SO_RCVTIMEO, &t1, sizeof t1);
             }
+            if (r->trace) sl_log("%s: TLS %s after %u ms", r->trace, c.ssl ? "up" : "did not start", (unsigned)(net_ms() - t0));
             if (!c.ssl) { if (ssl) tls.ssl_free(ssl); nr_close(&c); r->https_failed = true; return -1; }
         }
 #endif
@@ -4494,7 +4497,7 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
         if (n > 0 && n < (int)sizeof head) n += snprintf(head + n, sizeof head - (size_t)n, "\r\n");
         bool sent = n > 0 && n < (int)sizeof head && !nr_send(&c, head, (size_t)n) && (!blen || !nr_send(&c, r->body, blen));
         memset(head, 0, sizeof head);     /* it held the token */
-        if (!sent) { nr_close(&c); return -1; }
+        if (!sent) { if (r->trace) sl_log("%s: the request could not be sent", r->trace); nr_close(&c); return -1; }
         /* the head of the answer, then the body as it comes */
         char buf[4096];
         size_t got = 0;
@@ -4513,7 +4516,7 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
             end = strstr(hd, "\r\n\r\n");
             if (!end && got + 1 >= hd_cap) break;
         }
-        if (!end) { nr_close(&c); return -1; }
+        if (!end) { if (r->trace) sl_log("%s: no answer's head from %s after %u ms (%u bytes came)", r->trace, host, (unsigned)(net_ms() - t0), (unsigned)got); nr_close(&c); return -1; }
         *end = '\0';
         size_t body_at = (size_t)(end + 4 - hd);
         status = !strncmp(hd, "HTTP/1.", 7) ? atoi(hd + 9) : 0;
@@ -4535,6 +4538,7 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
             }
         }
         if (b.chunked) b.want = -1;
+        if (r->trace) sl_log("%s: HTTP %d from %s after %u ms, %lld bytes to come", r->trace, status, host, (unsigned)(net_ms() - t0), (long long)b.want);
         if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && loc[0])
         {
             nr_close(&c);
@@ -4559,6 +4563,7 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
             ok = nr_body_feed(r, &b, buf, (size_t)k, &done);
         }
         nr_close(&c);
+        if (r->trace && !ok) sl_log("%s: the body stopped after %u ms (%s)", r->trace, (unsigned)(net_ms() - t0), b.refused ? "not taken" : quiet ? "nothing more came" : "cut off");
         if (!ok && !b.refused) return -1;   /* cut off; a sink that had enough is not an error */
         return status ? status : -1;
     }
