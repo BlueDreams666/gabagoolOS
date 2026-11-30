@@ -2105,6 +2105,23 @@ static void a1_shots(const char *dir, const char *tag) {
  * Soundfield card), the control centre and Display & lock (brightness),
  * the lock screen, the screenshot and picture viewers, the wallpaper page.
  * scroll 1 here: the Soundfield card in view. */
+/* SLOPPY_CF_SHOTS=<dir>: Settings > Sound with Custom crossfeed on, its sliders in view,
+ * dark and light, the largest text, and the long and the right-to-left languages */
+static void cf_shots(const char *dir, const char *tag) {
+    static const struct au_mshot shots[] = {
+        { "settings-sound", "cf-dark", 0, 0, 0, 3 }, { "settings-sound", "cf-light", 1, 0, 0, 3 },
+        { "settings-sound", "cf-dark-largest", 0, 3, 0, 3 }, { "settings-sound", "cf-light-he", 1, 0, 4, 3 },
+        { "settings-sound", "cf-dark-de", 0, 0, 3, 3 }, { "settings-sound", "cf-light-fr-largest", 1, 3, 2, 3 },
+        { "settings-sound", "cf-dark-ar", 0, 0, 5, 3 }, { "settings-sound", "cf-dark-ru", 0, 0, 12, 3 },
+        { "settings-sound", "cf-top-dark", 0, 0, 0, 2 }, { "settings-sound", "cf-top-light-he", 1, 0, 4, 2 },
+    };
+    global_settings.crossfeed = CROSSFEED_TYPE_CUSTOM; snd_cf_kind = CROSSFEED_TYPE_CUSTOM;
+    /* one value off its default (its Reset shows), the rest Rockbox's own; the width off 100 % for its Reset too */
+    global_settings.crossfeed_direct_gain = -25; global_settings.crossfeed_cross_gain = -60;
+    global_settings.crossfeed_hf_attenuation = -160; global_settings.crossfeed_hf_cutoff = 700;
+    global_settings.stereo_width = 150;
+    au_mshots(dir, tag, shots, sizeof shots / sizeof shots[0]);
+}
 static void d_shots(const char *dir, const char *tag) {
     static const struct au_mshot shots[] = {
         { "settings-sound", "dark", 0, 0, 0, 0 }, { "settings-sound", "light", 1, 0, 0, 0 },
@@ -2159,7 +2176,13 @@ static void au_mshots(const char *dir, const char *tag, const struct au_mshot *s
         test_status = AUDIO_STATUS_PLAY; mini_update(); global_settings.sloppy_notifications = 0;
         if (home) au_open_home(!strcmp(shots[i].screen, "home") ? AU_HOME : AU_HOME_SCROLLED);
         else { au_open(k); au_settle(); }
-        if (shots[i].scroll == 2) {   /* the Soundfield card in view */
+        if (shots[i].scroll == 3) {   /* the crossfeed's rows in view */
+            lv_obj_t *b = lv_obj_get_child(pages[npages - 1], 1);
+            if (snd_cf_kind_row) {
+                lv_obj_update_layout(b); lv_area_t la, ba; lv_obj_get_coords(snd_cf_kind_row, &la); lv_obj_get_coords(b, &ba);
+                lv_obj_scroll_to_y(b, lv_obj_get_scroll_y(b) + la.y1 - ba.y1 - 90, LV_ANIM_OFF); frame(300);
+            }
+        } else if (shots[i].scroll == 2) {   /* the Soundfield card in view */
             lv_obj_t *l = find_label(pages[npages - 1], "SOUNDFIELD");
             if (!l) l = find_label(pages[npages - 1], "Soundfield");
             lv_obj_t *b = lv_obj_get_child(pages[npages - 1], 1);

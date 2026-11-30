@@ -2394,4 +2394,9 @@ PL = {
 'Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).': 'Albo skopiuj plik .gbupdate do katalogu głównego karty lub wyślij go z pilota w telefonie (Wi-Fi > Pilot w telefonie).',
 'Update available': 'Dostępna aktualizacja',
 'Along the top from the power key: Left, B, A, Right. Tap right of the game for A.': 'U góry od przycisku zasilania: Lewo, B, A, Prawo. Stuknij po prawej od gry, aby nacisnąć A.',
+'Custom': 'Własne',
+'Direct sound': 'Dźwięk bezpośredni',
+'Crossfeed level': 'Poziom crossfeed',
+'Treble cut': 'Tłumienie wysokich',
+'Treble cut from': 'Wysokie od',
 }

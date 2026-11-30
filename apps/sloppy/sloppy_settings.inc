@@ -628,15 +628,18 @@ struct opt_slider { opt_apply_fn apply; opt_format_fn format; bool reset; int de
 
 /* Reset just before the value's words, however long they are (-12.0 dB, Right 100) */
 #define SET_VALUE_W 132                      /* room the value keeps at the far end */
-static void opt_reset_place(lv_obj_t *r)
+static void opt_reset_place(lv_obj_t *r, const char *value)
 {
     lv_obj_t *v = lv_obj_get_child(r, 1), *rs = lv_obj_get_child(r, -1);
     const lv_font_t *f = &ss_semibold_18;
-    int32_t vw = lv_text_get_width(lv_label_get_text(v), (uint32_t)strlen(lv_label_get_text(v)), f, 0);
+    /* the value's own words: the label's are cut to dots until its first layout */
+    int32_t vw = lv_text_get_width(value, (uint32_t)strlen(value), f, 0);
     int32_t rw = lv_text_get_width(lv_label_get_text(rs), (uint32_t)strlen(lv_label_get_text(rs)), f, 0);
-    int32_t vx = lv_obj_get_x(v), vwbox = lv_obj_get_width(v);
+    /* the value's place as set: its laid-out one is 0 until a layout pass, which left Reset off the
+     * row (or over the value, right to left) on a page opened with a slider off its default */
+    int32_t vx = lv_obj_get_style_x(v, LV_PART_MAIN), vwbox = lv_obj_get_style_width(v, LV_PART_MAIN);
     int32_t x = set_rtl() ? vx + vw + SL_SP_S : vx + vwbox - vw - SL_SP_S - rw;
-    lv_obj_set_pos(rs, x, lv_obj_get_y(v));
+    lv_obj_set_pos(rs, x, lv_obj_get_style_y(v, LV_PART_MAIN));
 }
 static void opt_slider_cb(lv_event_t *e)
 {
@@ -647,7 +650,7 @@ static void opt_slider_cb(lv_event_t *e)
     o->format(b, sizeof b, v);
     lv_obj_t *r = lv_obj_get_parent(s);
     label_if_changed(lv_obj_get_child(r, 1), b);
-    if (o->reset) { hidden_if_changed(lv_obj_get_child(r, -1), v == o->def); opt_reset_place(r); }   /* Reset: the row's last */
+    if (o->reset) { hidden_if_changed(lv_obj_get_child(r, -1), v == o->def); opt_reset_place(r, sl_tr(b)); }   /* Reset: the row's last */
     o->apply(v);
     if (lv_event_get_code(e) == LV_EVENT_RELEASED && settings_save() != 0)
         toast_warn("Could not save settings");
@@ -740,9 +743,11 @@ static lv_obj_t *opt_slider(lv_obj_t *c, const char *label, int min, int max, in
     lv_obj_add_event_cb(s, opt_slider_cb, LV_EVENT_RELEASED, (void *)o);
     /* the track between a - and a + (children 3, 4): the low end's key at
      * the slider's low end, which is the right in Hebrew and Arabic */
-    int sx = SL_INSET + OPT_STEP_W + SL_SP_S, cy = lv_obj_get_y(s) + SL_TRACK_H / 2;
+    /* the track's own y as set: lv_obj_get_y() is 0 until a layout pass, which put - and + at the row's top edge */
+    int sx = SL_INSET + OPT_STEP_W + SL_SP_S, cy = lv_obj_get_style_y(s, LV_PART_MAIN) + SL_TRACK_H / 2;
     lv_obj_set_width(s, SET_INNER - 2 * sx);
     lv_obj_set_x(s, sx);
+    if (set_rtl()) lv_obj_set_style_base_dir(s, LV_BASE_DIR_RTL, 0);   /* the track runs the way its keys sit: low on the right */
     for (int k = 0; k < 2; k++)
     {
         lv_obj_t *b = icon_btn(r, k ? LV_SYMBOL_PLUS : LV_SYMBOL_MINUS, OPT_STEP_W, opt_step_none, NULL);   /* its steps: opt_step_cb */
@@ -759,7 +764,7 @@ static lv_obj_t *opt_slider(lv_obj_t *c, const char *label, int min, int max, in
         lv_obj_set_ext_click_area(rs, SL_SP_S);
         lv_obj_add_event_cb(rs, opt_reset_cb, LV_EVENT_CLICKED, (void *)o);
         hidden_if_changed(rs, value == o->def);
-        opt_reset_place(r);
+        opt_reset_place(r, sl_tr(b));
     }
     return r;
 }
@@ -1690,7 +1695,50 @@ static void snd_mono(int on)
     if (snd_width_row) lv_obj_update_flag(snd_width_row, LV_OBJ_FLAG_HIDDEN, on);   /* one channel has no width */
 }
 static void snd_width_row_deleted(lv_event_t *e) { (void)e; snd_width_row = NULL; }
-static void snd_crossfeed(int on) { global_settings.crossfeed = on; dsp_set_crossfeed_type(on); }
+/* Crossfeed: Rockbox's own (Meier's), or its custom one, where the listener
+ * sets how loud each ear's own side stays, how much of the other side comes
+ * across, and how much of that side's treble is cut, from where. The
+ * settings are Rockbox's, in tenths of a dB; a step here is half a dB. */
+static lv_obj_t *snd_cf_kind_row, *snd_cf_rows[4];
+static int snd_cf_kind = CROSSFEED_TYPE_MEIER;   /* the kind the switch brings back */
+static void fmt_half_db(char *b, int n, int v) { snprintf(b, n, "%s%d.%d dB", v < 0 ? "-" : "", (v < 0 ? -v : v) / 2, (v < 0 ? -v : v) % 2 * 5); }
+static void fmt_cf_hz(char *b, int n, int v) { snprintf(b, n, "%d Hz", v * 100); }
+static void snd_cf_show(void)
+{
+    int t = global_settings.crossfeed;
+    if (snd_cf_kind_row)
+    {
+        lv_obj_update_flag(snd_cf_kind_row, LV_OBJ_FLAG_HIDDEN, t == CROSSFEED_TYPE_NONE);
+        opt_chips_mark(snd_cf_kind_row, snd_cf_kind == CROSSFEED_TYPE_CUSTOM);
+    }
+    for (int i = 0; i < (int)ARRAYLEN(snd_cf_rows); i++)
+        if (snd_cf_rows[i]) lv_obj_update_flag(snd_cf_rows[i], LV_OBJ_FLAG_HIDDEN, t != CROSSFEED_TYPE_CUSTOM);
+}
+static void snd_cf_rows_deleted(lv_event_t *e) { (void)e; snd_cf_kind_row = NULL; memset(snd_cf_rows, 0, sizeof snd_cf_rows); }
+static void snd_crossfeed(int on)
+{
+    global_settings.crossfeed = on ? snd_cf_kind : CROSSFEED_TYPE_NONE;
+    dsp_set_crossfeed_type(global_settings.crossfeed);
+    snd_cf_show();
+}
+static void snd_cf_kind_pick(int i)
+{
+    snd_cf_kind = i ? CROSSFEED_TYPE_CUSTOM : CROSSFEED_TYPE_MEIER;
+    snd_crossfeed(1);
+}
+static void snd_cf_cross_apply(void)
+{
+    dsp_set_crossfeed_cross_params((int)global_settings.crossfeed_cross_gain, (int)global_settings.crossfeed_hf_attenuation,
+                                   (int)global_settings.crossfeed_hf_cutoff);
+}
+static void snd_cf_direct(int v) { global_settings.crossfeed_direct_gain = v * 5; dsp_set_crossfeed_direct_gain(v * 5); }
+static void snd_cf_cross(int v) { global_settings.crossfeed_cross_gain = v * 5; snd_cf_cross_apply(); }
+static void snd_cf_hf(int v) { global_settings.crossfeed_hf_attenuation = v * 5; snd_cf_cross_apply(); }
+static void snd_cf_cut(int v) { global_settings.crossfeed_hf_cutoff = v * 100; snd_cf_cross_apply(); }
+static const struct opt_slider snd_cf_direct_o = { snd_cf_direct, fmt_half_db, true, -3 },
+                               snd_cf_cross_o = { snd_cf_cross, fmt_half_db, true, -12 },
+                               snd_cf_hf_o = { snd_cf_hf, fmt_half_db, true, -32 },
+                               snd_cf_cut_o = { snd_cf_cut, fmt_cf_hz, true, 7 };
 
 static void rg_type(int i)
 {
@@ -1984,6 +2032,17 @@ static void sound_page(void)
     lv_obj_add_event_cb(snd_width_row, snd_width_row_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_update_flag(snd_width_row, LV_OBJ_FLAG_HIDDEN, global_settings.channel_config == SOUND_CHAN_MONO);
     opt_switch(c, "Crossfeed", global_settings.crossfeed != 0, snd_crossfeed);
+    {
+        static const char *const kinds[] = { "Standard", "Custom" };
+        if (global_settings.crossfeed) snd_cf_kind = global_settings.crossfeed == CROSSFEED_TYPE_CUSTOM ? CROSSFEED_TYPE_CUSTOM : CROSSFEED_TYPE_MEIER;
+        snd_cf_kind_row = opt_chips(c, kinds, 2, snd_cf_kind == CROSSFEED_TYPE_CUSTOM, snd_cf_kind_pick);
+        lv_obj_add_event_cb(snd_cf_kind_row, snd_cf_rows_deleted, LV_EVENT_DELETE, NULL);
+        snd_cf_rows[0] = opt_slider(c, "Direct sound", -12, 0, (int)global_settings.crossfeed_direct_gain / 5, &snd_cf_direct_o);
+        snd_cf_rows[1] = opt_slider(c, "Crossfeed level", -24, -6, (int)global_settings.crossfeed_cross_gain / 5, &snd_cf_cross_o);
+        snd_cf_rows[2] = opt_slider(c, "Treble cut", -48, -12, (int)global_settings.crossfeed_hf_attenuation / 5, &snd_cf_hf_o);
+        snd_cf_rows[3] = opt_slider(c, "Treble cut from", 5, 20, (int)global_settings.crossfeed_hf_cutoff / 100, &snd_cf_cut_o);
+        snd_cf_show();
+    }
 
     /* the DAC: NOS and its filter (each when the driver has it) and dither, together */
     c = opt_card(body, "DAC", NULL);

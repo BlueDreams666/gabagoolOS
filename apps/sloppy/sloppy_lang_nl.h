@@ -2389,3 +2389,8 @@
 { "Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).", "Of kopieer een .gbupdate-bestand naar de hoofdmap van de kaart, of stuur het via de telefoonafstandsbediening (Wi-Fi > Telefoon als afstandsbediening)." },
 { "Update available", "Update beschikbaar" },
 { "Along the top from the power key: Left, B, A, Right. Tap right of the game for A.", "Bovenaan vanaf de aan-knop: Links, B, A, Rechts. Tik rechts van het spel voor A." },
+{ "Custom", "Aangepast" },
+{ "Direct sound", "Direct geluid" },
+{ "Crossfeed level", "Crossfeed-niveau" },
+{ "Treble cut", "Hoog afzwakken" },
+{ "Treble cut from", "Hoog vanaf" },

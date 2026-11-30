@@ -2394,4 +2394,9 @@ RU = {
 'Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).': 'Или скопируйте файл .gbupdate в корень карты либо отправьте его с пульта на телефоне (Wi-Fi > Пульт с телефона).',
 'Update available': 'Доступно обновление',
 'Along the top from the power key: Left, B, A, Right. Tap right of the game for A.': 'Сверху от кнопки питания: Влево, B, A, Вправо. Нажмите справа от игры для A.',
+'Custom': 'Свой',
+'Direct sound': 'Прямой звук',
+'Crossfeed level': 'Уровень crossfeed',
+'Treble cut': 'Срез высоких',
+'Treble cut from': 'Высокие от',
 }

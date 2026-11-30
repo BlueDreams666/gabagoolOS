@@ -2406,4 +2406,9 @@ AR = {
 'Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).': 'أو انسخ ملف .gbupdate إلى أعلى البطاقة، أو أرسله من التحكم من الهاتف (Wi-Fi > التحكم من الهاتف).',
 'Update available': 'تحديث متاح',
 'Along the top from the power key: Left, B, A, Right. Tap right of the game for A.': 'على طول الأعلى من زر التشغيل: يسار، B، A، يمين. انقر يمين اللعبة لـ A.',
+'Custom': 'مخصص',
+'Direct sound': 'الصوت المباشر',
+'Crossfeed level': 'مستوى المزج',
+'Treble cut': 'خفض الحدة',
+'Treble cut from': 'الحدة من',
 }

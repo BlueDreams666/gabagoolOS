@@ -2394,4 +2394,9 @@ JA = {
 'Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).': 'または、.gbupdateファイルをカード直下にコピーするか、スマホリモコン（Wi-Fi > スマホリモコン）から送信してください。',
 'Update available': 'アップデートあり',
 'Along the top from the power key: Left, B, A, Right. Tap right of the game for A.': '上部の電源ボタン側から：左、B、A、右。ゲームの右側をタップするとA。',
+'Custom': 'カスタム',
+'Direct sound': '直接音',
+'Crossfeed level': 'クロスフィードの量',
+'Treble cut': '高音カット',
+'Treble cut from': '高音の開始',
 }

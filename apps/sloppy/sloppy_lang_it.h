@@ -2389,3 +2389,8 @@
 { "Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).", "Oppure copia un file .gbupdate nella radice della scheda o invialo dal telecomando del telefono (Wi-Fi > Telecomando dal telefono)." },
 { "Update available", "Aggiornamento disponibile" },
 { "Along the top from the power key: Left, B, A, Right. Tap right of the game for A.", "In alto dal tasto di accensione: Sinistra, B, A, Destra. Tocca a destra del gioco per A." },
+{ "Custom", "Personalizzato" },
+{ "Direct sound", "Suono diretto" },
+{ "Crossfeed level", "Livello crossfeed" },
+{ "Treble cut", "Taglio alti" },
+{ "Treble cut from", "Alti da" },

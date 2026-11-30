@@ -1279,7 +1279,15 @@ static void job_scan(void)
         int why = bundle_open(path, &b);
         if (!why) why = bundle_check(&b, lang);
         if (why && phone) unlink(path);   /* refused or not newer: not left filling the card (its reason is in memory) */
-        if (why == SL_OTA_E_OLDER && !ver_cmp(b.m.version, OTA_RUNNING)) { bundle_free(&b); continue; }   /* the one installed: quiet */
+        /* the one installed, or an older one left on the card: quiet, so the page still offers
+         * the check online (an old file once stood in its way with "is older than this one").
+         * One the phone just sent is answered with its reason */
+        if (why == SL_OTA_E_OLDER && (!phone || !ver_cmp(b.m.version, OTA_RUNNING)))
+        {
+            if (ver_cmp(b.m.version, OTA_RUNNING)) sl_log("update: %s is %s, older than this %s: left alone", path, b.m.version, OTA_RUNNING);
+            bundle_free(&b);
+            continue;
+        }
         if (!why)
         {
             if (!best[0] || ver_cmp(b.m.version, bb.m.version) > 0)

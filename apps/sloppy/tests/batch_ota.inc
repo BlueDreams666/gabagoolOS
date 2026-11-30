@@ -523,8 +523,16 @@ static void ot_tests(void)
             ot_drop("GabagoolOS 1.1.gbupdate", bad[i].man, bad[i].flags);
             s = ot_scan();
             if (bad[i].at_install) { assert(s.state == SL_OTA_FOUND); s = ot_install(); }
-            if (s.state != SL_OTA_REJECTED || s.why != bad[i].why) printf("ota: %s: state %d why %d\n", bad[i].what, s.state, s.why);
-            assert(s.state == SL_OTA_REJECTED && s.why == bad[i].why);
+            /* an older one on the card is no error: it is left alone, and the page goes on offering the check online */
+            bool quiet = bad[i].why == SL_OTA_E_OLDER;
+            if (s.state != (quiet ? SL_OTA_NONE : SL_OTA_REJECTED) || s.why != (quiet ? SL_OTA_OK : bad[i].why)) printf("ota: %s: state %d why %d\n", bad[i].what, s.state, s.why);
+            assert(quiet ? s.state == SL_OTA_NONE && s.why == SL_OTA_OK && ot_there("GabagoolOS 1.1.gbupdate") : s.state == SL_OTA_REJECTED && s.why == bad[i].why);
+            if (quiet)
+            {
+                update_page(); frame(300);
+                assert(has_text(lv_screen_active(), sl_tr("Check for updates")) && !has_text(lv_screen_active(), sl_tr("Look again")));
+                page_pop(); frame(300);
+            }
             assert(ot_set_old() && !ot_there(".rockbox/update/stage/plan") && !ot_there(".rockbox/update/journal"));
             ot_user_untouched();
             if (bad[i].man != ot_man) free(bad[i].man);

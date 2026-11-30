@@ -2389,3 +2389,8 @@
 { "Or copy a .gbupdate file to the top of the card, or send it from the phone remote (Wi-Fi > Phone remote).", "也可以把 .gbupdate 文件复制到存储卡根目录，或从手机遥控发送（Wi-Fi > 手机遥控）。" },
 { "Update available", "有可用更新" },
 { "Along the top from the power key: Left, B, A, Right. Tap right of the game for A.", "沿顶部从电源键起：左、B、A、右。点按游戏右侧即为 A。" },
+{ "Custom", "自定义" },
+{ "Direct sound", "直达声" },
+{ "Crossfeed level", "交叉馈送电平" },
+{ "Treble cut", "高音衰减" },
+{ "Treble cut from", "高音起点" },

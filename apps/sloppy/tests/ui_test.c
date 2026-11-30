@@ -240,7 +240,10 @@ static bool test_dither;
 void dsp_dither_enable(bool on) { test_dither = on; }
 const char *get_codec_string(int type) { (void)type; return "FLAC"; }
 void replaygain_update(void) {}
-void dsp_set_crossfeed_type(int t) { (void)t; }
+static int test_cf_type = -1, test_cf_direct, test_cf_cross, test_cf_hf, test_cf_cut;   /* what the DSP was last told */
+void dsp_set_crossfeed_type(int t) { test_cf_type = t; }
+void dsp_set_crossfeed_direct_gain(int gain) { test_cf_direct = gain; }
+void dsp_set_crossfeed_cross_params(long lf_gain, long hf_gain, long cutoff) { test_cf_cross = (int)lf_gain; test_cf_hf = (int)hf_gain; test_cf_cut = (int)cutoff; }
 static int32_t test_speed = PITCH_SPEED_100;
 void dsp_timestretch_enable(bool b) { (void)b; }
 void dsp_set_timestretch(int32_t p) { test_speed = p; }
@@ -2876,6 +2879,7 @@ int main(void) {
     if (getenv("SLOPPY_F_TESTS")) { au_library(); f_tests(); au_library_done(); return 0; }   /* batch F alone */
     if (getenv("SLOPPY_F_SHOTS")) { f_shots(getenv("SLOPPY_F_SHOTS"), getenv("SLOPPY_AUDIT_TAG") ? getenv("SLOPPY_AUDIT_TAG") : "now"); return 0; }
     if (getenv("SLOPPY_E_SHOTS")) { e_shots(getenv("SLOPPY_E_SHOTS"), getenv("SLOPPY_AUDIT_TAG") ? getenv("SLOPPY_AUDIT_TAG") : "now"); return 0; }
+    if (getenv("SLOPPY_CF_SHOTS")) { cf_shots(getenv("SLOPPY_CF_SHOTS"), "now"); return 0; }
     if (getenv("SLOPPY_D_SHOTS")) { d_shots(getenv("SLOPPY_D_SHOTS"), getenv("SLOPPY_AUDIT_TAG") ? getenv("SLOPPY_AUDIT_TAG") : "now"); return 0; }
     if (getenv("SLOPPY_A1_SHOTS")) { a1_shots(getenv("SLOPPY_A1_SHOTS"), getenv("SLOPPY_AUDIT_TAG") ? getenv("SLOPPY_AUDIT_TAG") : "now"); return 0; }
     if (getenv("SLOPPY_MUSIC_SHOTS")) { music_shots(getenv("SLOPPY_MUSIC_SHOTS"), getenv("SLOPPY_AUDIT_TAG") ? getenv("SLOPPY_AUDIT_TAG") : "now"); return 0; }
@@ -12210,6 +12214,53 @@ int main(void) {
             page_pop();frame(400);
             assert(global_settings.channel_config==SOUND_CHAN_STEREO&&!snd_width_row);
             printf("PASS: Mono, and the stereo width in the mode that applies it.\n");
+        }
+        {   /* Crossfeed: the switch, then Standard (Meier's) or Custom with Rockbox's four values,
+             * half a dB a step; the sliders show only for Custom, and the switch brings Custom back */
+            global_settings.crossfeed=CROSSFEED_TYPE_NONE;
+            global_settings.crossfeed_direct_gain=-15;global_settings.crossfeed_cross_gain=-60;
+            global_settings.crossfeed_hf_attenuation=-160;global_settings.crossfeed_hf_cutoff=700;
+            snd_cf_kind=CROSSFEED_TYPE_MEIER;
+            sound_page();frame(500);lv_obj_t *pg=pages[npages-1];
+            assert(snd_cf_kind_row&&lv_obj_has_flag(snd_cf_kind_row,LV_OBJ_FLAG_HIDDEN));
+            for(int i=0;i<4;i++)assert(snd_cf_rows[i]&&lv_obj_has_flag(snd_cf_rows[i],LV_OBJ_FLAG_HIDDEN));
+            snd_crossfeed(1);frame(200);
+            assert(global_settings.crossfeed==CROSSFEED_TYPE_MEIER&&test_cf_type==CROSSFEED_TYPE_MEIER);
+            assert(!lv_obj_has_flag(snd_cf_kind_row,LV_OBJ_FLAG_HIDDEN)&&lv_obj_has_flag(snd_cf_rows[0],LV_OBJ_FLAG_HIDDEN));
+            lv_obj_t *cu=find_label(pg,"Custom");assert(cu);
+            lv_obj_scroll_to_view_recursive(cu,LV_ANIM_OFF);frame(100);lv_area_t a;lv_obj_get_coords(cu,&a);
+            touch_at((a.x1+a.x2)/2,(a.y1+a.y2)/2,true);touch_at((a.x1+a.x2)/2,(a.y1+a.y2)/2,false);frame(300);
+            assert(global_settings.crossfeed==CROSSFEED_TYPE_CUSTOM&&test_cf_type==CROSSFEED_TYPE_CUSTOM);
+            for(int i=0;i<4;i++)assert(!lv_obj_has_flag(snd_cf_rows[i],LV_OBJ_FLAG_HIDDEN));
+            assert(find_label(pg,"Direct sound")&&find_label(pg,"Crossfeed level")&&find_label(pg,"Treble cut")&&find_label(pg,"Treble cut from"));
+            assert(find_label(pg,"-1.5 dB")&&find_label(pg,"-6.0 dB")&&find_label(pg,"-16.0 dB")&&find_label(pg,"700 Hz"));   /* Rockbox's own defaults */
+            snd_cf_direct(-4);assert((int)global_settings.crossfeed_direct_gain==-20&&test_cf_direct==-20);
+            snd_cf_cross(-10);snd_cf_hf(-30);snd_cf_cut(9);
+            assert((int)global_settings.crossfeed_cross_gain==-50&&(int)global_settings.crossfeed_hf_attenuation==-150&&global_settings.crossfeed_hf_cutoff==900);
+            assert(test_cf_cross==-50&&test_cf_hf==-150&&test_cf_cut==900);
+            { char t[24]; fmt_half_db(t,sizeof t,-3);assert(!strcmp(t,"-1.5 dB"));fmt_half_db(t,sizeof t,0);assert(!strcmp(t,"0.0 dB"));fmt_cf_hz(t,sizeof t,20);assert(!strcmp(t,"2000 Hz")); }
+            snd_crossfeed(0);assert(global_settings.crossfeed==CROSSFEED_TYPE_NONE&&test_cf_type==CROSSFEED_TYPE_NONE&&lv_obj_has_flag(snd_cf_rows[3],LV_OBJ_FLAG_HIDDEN)&&lv_obj_has_flag(snd_cf_kind_row,LV_OBJ_FLAG_HIDDEN));
+            snd_crossfeed(1);assert(global_settings.crossfeed==CROSSFEED_TYPE_CUSTOM&&!lv_obj_has_flag(snd_cf_rows[3],LV_OBJ_FLAG_HIDDEN));   /* the kind it had */
+            page_pop();frame(400);
+            assert(!snd_cf_kind_row&&!snd_cf_rows[0]&&!snd_cf_rows[3]);
+            sound_page();frame(500);   /* opened again: Custom and its values as left */
+            assert(!lv_obj_has_flag(snd_cf_rows[0],LV_OBJ_FLAG_HIDDEN)&&find_label(pages[npages-1],"-2.0 dB")&&find_label(pages[npages-1],"900 Hz"));
+            {   /* a page opened with a slider off its default: - and + sit beside the track (they sat at
+                 * the row's top edge), and Reset sits before the value's words, not over them or off the row */
+                lv_obj_t *r=snd_cf_rows[0],*v=lv_obj_get_child(r,1),*sl=lv_obj_get_child(r,2),*rs=lv_obj_get_child(r,-1);
+                lv_obj_update_layout(r);lv_area_t ra,va,sa,ka,za;
+                lv_obj_get_coords(r,&ra);lv_obj_get_coords(v,&va);lv_obj_get_coords(sl,&sa);lv_obj_get_coords(rs,&za);
+                for(int k=-3;k<=-2;k++){lv_obj_get_coords(lv_obj_get_child(r,k),&ka);   /* - and +: the two before Reset */
+                    int d=(ka.y1+ka.y2)/2-(sa.y1+sa.y2)/2;assert(d>=-2&&d<=2);}
+                int tw=lv_text_get_width("-2.0 dB",7,&ss_semibold_18,0);
+                assert(!lv_obj_has_flag(rs,LV_OBJ_FLAG_HIDDEN)&&za.x1>=ra.x1+SL_INSET&&za.x2<va.x2-tw&&za.y1>=va.y1-2&&za.y1<=va.y1+2);
+            }
+            snd_cf_kind_pick(0);assert(global_settings.crossfeed==CROSSFEED_TYPE_MEIER&&lv_obj_has_flag(snd_cf_rows[0],LV_OBJ_FLAG_HIDDEN));
+            snd_crossfeed(0);
+            page_pop();frame(400);
+            global_settings.crossfeed_direct_gain=-15;global_settings.crossfeed_cross_gain=-60;
+            global_settings.crossfeed_hf_attenuation=-160;global_settings.crossfeed_hf_cutoff=700;
+            printf("PASS: crossfeed: off, Standard or Custom; Custom's four values reach the DSP and are kept.\n");
         }
         printf("PASS: language, text size, Wi-Fi, time zones, output, signal path, dither.\n");
     }
