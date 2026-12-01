@@ -363,6 +363,12 @@ sloppy/sloppy_ota.c
 sloppy/sloppy_epub.c
 sloppy/sloppy_share.c
 sloppy/sloppy_libjob.c
+sloppy/sloppy_conv.c
+#if defined(CPU_MIPS)
+sloppy/sloppy_conv_mips.S
+#endif
+sloppy/sloppy_ir.c
+sloppy/sloppy_ir_dsp.c
 sloppy/flac/decoder.c
 sloppy/tremor/bitwise.c
 sloppy/tremor/block.c

@@ -2120,6 +2120,11 @@ static void cf_shots(const char *dir, const char *tag) {
     global_settings.crossfeed_direct_gain = -25; global_settings.crossfeed_cross_gain = -60;
     global_settings.crossfeed_hf_attenuation = -160; global_settings.crossfeed_hf_cutoff = 700;
     global_settings.stereo_width = 150;
+    if (getenv("SLOPPY_CF_FILE"))            /* the third kind: a response from a file */
+    {
+        global_settings.crossfeed = CROSSFEED_TYPE_NONE; global_settings.sloppy_ir_on = 1; snd_cf_kind = SND_CF_FILE;
+        strlcpy((char *)global_settings.sloppy_ir_file, "Speakers 30 degrees.wav", sizeof global_settings.sloppy_ir_file);
+    }
     au_mshots(dir, tag, shots, sizeof shots / sizeof shots[0]);
 }
 static void d_shots(const char *dir, const char *tag) {

@@ -112,7 +112,7 @@ DIR *sim_opendir(const char *path) {
     if (fake_card(path)) { if (!fake_is_dir(path)) return NULL; strlcpy(fake_dir_listed,path,sizeof fake_dir_listed); fake_dir_index=0; fake_opendirs++; fake_dirs_open++; return (DIR *)2; }
     fake_dirs_open++;
     fake_huge=strstr(path,"Huge")!=NULL;
-    if (strstr(path,"spotify")||strstr(path,"sp/Playlists")||strstr(path,"AutoEq")||!strcmp(path,"/peq")) strlcpy(fake_dir_listed,path,sizeof fake_dir_listed);
+    if (strstr(path,"spotify")||strstr(path,"sp/Playlists")||strstr(path,"AutoEq")||strstr(path,"Impulse responses")||!strcmp(path,"/peq")) strlcpy(fake_dir_listed,path,sizeof fake_dir_listed);
     fake_playlists=strstr(path,"Playlists")!=NULL; fake_many=strstr(path,"Lots")!=NULL; fake_dir_index=0; return (DIR *)1; }
 struct sim_dirent *sim_readdir(DIR *dir) {
     (void)dir;
@@ -241,6 +241,21 @@ void dsp_dither_enable(bool on) { test_dither = on; }
 const char *get_codec_string(int type) { (void)type; return "FLAC"; }
 void replaygain_update(void) {}
 static int test_cf_type = -1, test_cf_direct, test_cf_cross, test_cf_hf, test_cf_cut;   /* what the DSP was last told */
+/* the convolver's stage (sloppy_ir_dsp.c on the player): the path it was last given; a name with "Broken" is refused */
+static char test_ir_path[256];
+static int test_ir_uses;
+bool sl_ir_use(const char *path, int *why)
+{
+    test_ir_uses++;
+    if (why) *why = SL_IR_OK;
+    test_ir_path[0] = '\0';
+    if (!path || !path[0]) return true;
+    if (strstr(path, "Broken")) { if (why) *why = SL_IR_E_CHANNELS; return false; }
+    strlcpy(test_ir_path, path, sizeof test_ir_path);
+    return true;
+}
+bool sl_ir_active(void) { return test_ir_path[0] != '\0'; }
+void sl_ir_stats(int *taps, int *ch, unsigned *rate, int *cost) { if (taps) *taps = 4096; if (ch) *ch = 4; if (rate) *rate = 44100; if (cost) *cost = 85; }
 void dsp_set_crossfeed_type(int t) { test_cf_type = t; }
 void dsp_set_crossfeed_direct_gain(int gain) { test_cf_direct = gain; }
 void dsp_set_crossfeed_cross_params(long lf_gain, long hf_gain, long cutoff) { test_cf_cross = (int)lf_gain; test_cf_hf = (int)hf_gain; test_cf_cut = (int)cutoff; }
@@ -350,6 +365,7 @@ static int test_aa_used = 1;           /* GabagoolOS holds the Now Playing art s
 int playback_claim_aa_slot(struct dim *d) { (void)d; test_aa_used++; return 0; }
 void playback_release_aa_slot(int slot) { (void)slot; test_aa_used--; }
 void lcd_set_sleep_after_backlight_off(int s) { test_lcd_sleep = s; }
+bool lcd_active(void) { return true; }
 void backlight_set_dim_brightness(int v) { (void)v; }
 void backlight_set_fade_in(bool v) { (void)v; }
 static int test_bl_off = -1, test_usb_bl_off = -1;
@@ -3311,6 +3327,23 @@ int main(void) {
             for(int i=0;i<400&&lf.ord;i++)frame(50);   /* a long one fills in after the music starts */
             assert(queued==songs);
             test_status=st;if(np_open)np_hide(0);frame(300);page_pop();frame(400);
+        }
+        {   /* Shuffle all on a long list: not the library's first title every time (a user: "every time
+             * I hit shuffle it plays" the same song; the long list kept the song at 0 first) */
+            int n=sl_lib.n_tracks;assert(n>LF_FIRST*2);
+            int st=test_status,first=sl_lib.songs_by_title[0],same=0,seen[5];
+            for(int r=0;r<5;r++){
+                assert(play_list(sl_lib.songs_by_title,n,0,true)&&lf.ord);
+                seen[r]=lf.ord[0];if(seen[r]==first)same++;
+                /* every song still there once */
+                char *hit=calloc((size_t)n,1);for(int i=0;i<n;i++){assert(lf.ord[i]>=0&&lf.ord[i]<n&&!hit[lf.ord[i]]);hit[lf.ord[i]]=1;}free(hit);
+                for(int i=0;i<400&&lf.ord;i++)frame(50);
+                current_tick+=977;
+            }
+            assert(same<=1);
+            assert(seen[0]!=seen[1]||seen[1]!=seen[2]||seen[2]!=seen[3]||seen[3]!=seen[4]);
+            printf("PASS: Shuffle all on a long list begins on a song of chance, every song in it once.\n");
+            test_status=st;if(np_open)np_hide(0);frame(300);
         }
         {   /* an album on two discs: a heading over each, and the rows below them in step */
             int big=0;for(int i=0;i<sl_lib.n_albums;i++)if(sl_lib.albums[i].n_tracks>sl_lib.albums[big].n_tracks)big=i;
@@ -7842,6 +7875,15 @@ int main(void) {
                 test_track.elapsed=0;heard_poll();test_track.elapsed=50;heard_poll();assert(!heard.at && lbf_log_has("ms of back to the start"));
                 test_status=AUDIO_STATUS_PLAY|AUDIO_STATUS_PAUSE;heard_ask("resume",false);heard_poll();heard_poll();assert(heard.at);
                 test_status=AUDIO_STATUS_PLAY;heard_poll();test_track.elapsed+=40;heard_poll();assert(!heard.at && lbf_log_has("ms of resume"));
+                /* a start that came late says what the audio thread did meanwhile; a prompt one says nothing more */
+                assert(!lbf_log_has("play: slow start"));
+                strlcpy(test_track.path,"/b.mp3",sizeof test_track.path);test_track.elapsed=9000;heard_ask("next",true);
+                sl_audio_step(Q_AUDIO_SKIP,30);sl_audio_step(SYS_TIMEOUT,0);sl_audio_step(Q_AUDIO_FILL_BUFFER,3100);sl_audio_step(12345,10);
+                assert(heard_nsteps==3);heard_poll();
+                strlcpy(test_track.path,"/c.mp3",sizeof test_track.path);test_track.elapsed=0;heard_poll();assert(heard.at&&heard.changed);
+                heard.at-=3000;test_track.elapsed=30;heard_poll();test_track.elapsed=80;heard_poll();
+                assert(!heard.at && lbf_log_has("play: slow start (") && lbf_log_has("skip 30 ms") && lbf_log_has("fill buffer 3100 ms") && lbf_log_has("#12345 10 ms"));
+                sl_audio_step(Q_AUDIO_SKIP,30);assert(heard_nsteps==3);   /* nothing asked: nothing kept */
                 test_status=0;heard_ask("play",false);heard_poll();assert(heard.at);
                 heard.at=sl_ms()-10001;heard_poll();assert(!heard.at && lbf_log_has("play: no sound 10 s after play"));
                 test_track=kt;test_status=ks;
@@ -12262,6 +12304,67 @@ int main(void) {
             global_settings.crossfeed_hf_attenuation=-160;global_settings.crossfeed_hf_cutoff=700;
             printf("PASS: crossfeed: off, Standard or Custom; Custom's four values reach the DSP and are kept.\n");
         }
+        {   /* Crossfeed from a file: the third kind. Rockbox's own crossfeed goes off, the WAV picked from the
+             * card's Impulse responses folder is the one run, the choice is kept and comes back with the switch
+             * and at start-up; a file that is not taken says why and leaves the one in use running */
+            global_settings.crossfeed=CROSSFEED_TYPE_NONE;global_settings.sloppy_ir_on=0;global_settings.sloppy_ir_file[0]='\0';
+            snd_cf_kind=CROSSFEED_TYPE_MEIER;test_ir_path[0]='\0';
+            sound_page();frame(500);lv_obj_t *pg=pages[npages-1];
+            assert(snd_ir_row&&lv_obj_has_flag(snd_ir_row,LV_OBJ_FLAG_HIDDEN));
+            snd_crossfeed(1);frame(200);
+            lv_obj_t *ff=find_label(pg,"From a file");assert(ff);
+            lv_obj_scroll_to_view_recursive(ff,LV_ANIM_OFF);frame(100);lv_area_t a;lv_obj_get_coords(ff,&a);
+            touch_at((a.x1+a.x2)/2,(a.y1+a.y2)/2,true);touch_at((a.x1+a.x2)/2,(a.y1+a.y2)/2,false);frame(300);
+            assert(global_settings.sloppy_ir_on==1&&global_settings.crossfeed==CROSSFEED_TYPE_NONE&&test_cf_type==CROSSFEED_TYPE_NONE);
+            assert(!lv_obj_has_flag(snd_ir_row,LV_OBJ_FLAG_HIDDEN)&&lv_obj_has_flag(snd_cf_rows[0],LV_OBJ_FLAG_HIDDEN)&&!sl_ir_active());
+            assert(find_label(pg,"Response")&&find_label(pg,"Choose a file"));
+            /* nothing on the card yet: the page says where files go */
+            lv_obj_send_event(snd_ir_row,LV_EVENT_CLICKED,NULL);frame(400);
+            assert(npages>=2&&has_text(pages[npages-1],"No impulse responses yet"));
+            shot("ir-files-empty.ppm");
+            page_pop();frame(400);
+            const char *names[]={"/Impulse responses/Speakers.wav","/Impulse responses/Broken room.wav","/Impulse responses/notes.txt","/Impulse responses/Hall.WAV"};
+            for(int i=0;i<4;i++){int fd=open(names[i],O_WRONLY|O_CREAT|O_TRUNC,0666);assert(fd>=0);assert(write(fd,"RIFF",4)==4);sim_close(fd);}
+            lv_obj_send_event(snd_ir_row,LV_EVENT_CLICKED,NULL);frame(400);
+            lv_obj_t *fp=pages[npages-1];
+            assert(find_label(fp,"Speakers")&&find_label(fp,"Broken room")&&find_label(fp,"Hall")&&!find_label(fp,"notes")&&!find_label(fp,"notes.txt"));
+            /* the one that is not taken: its reason, the page stays, nothing saved */
+            lv_obj_t *row=find_label(fp,"Broken room");while(row&&!lv_obj_has_flag(row,LV_OBJ_FLAG_CLICKABLE))row=lv_obj_get_parent(row);
+            assert(row);pop_hide_now();lv_obj_send_event(row,LV_EVENT_CLICKED,NULL);frame(300);
+            assert(pages[npages-1]==fp&&!global_settings.sloppy_ir_file[0]&&!sl_ir_active()&&(has_text(lv_layer_top(),sl_tr("It needs one, two or four channels"))||(notes_on()&&nh.n&&!strcmp(nh.list[0].title,sl_tr("It needs one, two or four channels")))));
+            row=find_label(fp,"Speakers");while(row&&!lv_obj_has_flag(row,LV_OBJ_FLAG_CLICKABLE))row=lv_obj_get_parent(row);
+            assert(row);lv_obj_send_event(row,LV_EVENT_CLICKED,NULL);frame(500);
+            assert(pages[npages-1]==pg&&!strcmp((char *)global_settings.sloppy_ir_file,"Speakers.wav")&&!strcmp(test_ir_path,"/Impulse responses/Speakers.wav"));
+            assert(find_label(pg,"Speakers")&&!find_label(pg,"Choose a file"));
+            /* the picker now shows the one in use; a bad pick after it leaves it running */
+            lv_obj_send_event(snd_ir_row,LV_EVENT_CLICKED,NULL);frame(400);fp=pages[npages-1];
+            assert(has_text(fp,"IN USE")||has_text(fp,"In use"));assert(has_text(fp,"Each speaker to each ear"));
+            shot("ir-files.ppm");
+            row=find_label(fp,"Broken room");while(row&&!lv_obj_has_flag(row,LV_OBJ_FLAG_CLICKABLE))row=lv_obj_get_parent(row);
+            lv_obj_send_event(row,LV_EVENT_CLICKED,NULL);frame(300);
+            assert(!strcmp(test_ir_path,"/Impulse responses/Speakers.wav")&&!strcmp((char *)global_settings.sloppy_ir_file,"Speakers.wav"));
+            page_pop();frame(400);
+            /* off and on: the file again; Standard: Rockbox's own again and the stage off */
+            snd_crossfeed(0);assert(!global_settings.sloppy_ir_on&&!sl_ir_active()&&lv_obj_has_flag(snd_ir_row,LV_OBJ_FLAG_HIDDEN)&&lv_obj_has_flag(snd_cf_kind_row,LV_OBJ_FLAG_HIDDEN));
+            snd_crossfeed(1);assert(global_settings.sloppy_ir_on&&sl_ir_active()&&global_settings.crossfeed==CROSSFEED_TYPE_NONE);
+            snd_cf_kind_pick(0);assert(!global_settings.sloppy_ir_on&&!sl_ir_active()&&global_settings.crossfeed==CROSSFEED_TYPE_MEIER&&lv_obj_has_flag(snd_ir_row,LV_OBJ_FLAG_HIDDEN));
+            snd_cf_kind_pick(2);assert(global_settings.sloppy_ir_on&&sl_ir_active()&&global_settings.crossfeed==CROSSFEED_TYPE_NONE);
+            page_pop();frame(400);assert(!snd_ir_row);
+            /* at start-up (and opened again): the file in use, the third chip, its row */
+            test_ir_path[0]='\0';assert(ir_apply(NULL)&&!strcmp(test_ir_path,"/Impulse responses/Speakers.wav"));
+            snd_cf_kind=CROSSFEED_TYPE_MEIER;sound_page();frame(500);
+            assert(snd_cf_kind==SND_CF_FILE&&!lv_obj_has_flag(snd_ir_row,LV_OBJ_FLAG_HIDDEN)&&find_label(pages[npages-1],"Speakers"));
+            /* the file gone from the card: said, nothing runs, the choice is kept for when it is back */
+            sim_remove("/Impulse responses/Speakers.wav");
+            { int why=0; char keep[64]; strlcpy(keep,(char *)global_settings.sloppy_ir_file,sizeof keep);
+              strlcpy((char *)global_settings.sloppy_ir_file,"Broken room.wav",sizeof global_settings.sloppy_ir_file);
+              assert(!ir_apply(&why)&&why==SL_IR_E_CHANNELS&&!sl_ir_active());
+              strlcpy((char *)global_settings.sloppy_ir_file,keep,sizeof global_settings.sloppy_ir_file); }
+            snd_crossfeed(0);page_pop();frame(400);
+            for(int i=1;i<4;i++)sim_remove(names[i]);
+            global_settings.sloppy_ir_file[0]='\0';snd_cf_kind=CROSSFEED_TYPE_MEIER;test_ir_path[0]='\0';
+            printf("PASS: crossfeed from a file: the WAV picked is the one run and kept; one not taken says why.\n");
+        }
         printf("PASS: language, text size, Wi-Fi, time zones, output, signal path, dither.\n");
     }
     {   /* Radio from this song: the seed first, a queued song kept right
@@ -13237,7 +13340,7 @@ int sim_open(const char *p,int flags,...) {
         for (int k=0;k<8;k++) if (!fake_fds[k].open) { fake_fds[k].open=true; fake_fds[k].file=f; fake_fds[k].pos=0; fake_fds[k].append=(flags&O_APPEND)!=0; return 100+k; }
         return -1;
     }
-    if (!strstr(p,"sloppy/") && !strstr(p,"Playlists/") && !strstr(p,".lrc") && !strstr(p,".LRC") && !strstr(p,"AutoEq/") && strncmp(p,"/peq/",5) && !strstr(p,".flac")
+    if (!strstr(p,"sloppy/") && !strstr(p,"Playlists/") && !strstr(p,".lrc") && !strstr(p,".LRC") && !strstr(p,"AutoEq/") && !strstr(p,"Impulse responses/") && strncmp(p,"/peq/",5) && !strstr(p,".flac")
         && !strstr(p,".bmark")) return -1;   /* a book's bookmarks */
     int f=fake_find(p);
     if (flags & (O_WRONLY|O_RDWR)) {

@@ -10,9 +10,9 @@
 #define BL_FILE ROCKBOX_DIR "/sloppy/battery.csv"
 #define BL_PREV ROCKBOX_DIR "/sloppy/battery.prev.csv"
 #define BL_EVERY_MS 60000u
-#define BL_MAX_BYTES (512 * 1024)        /* about nine days; then it starts again, the last kept beside it */
+#define BL_MAX_BYTES (512 * 1024)        /* about five days; then it starts again, the last kept beside it */
 #define BL_SPAN_S (24 * 3600)            /* the graph: the last day */
-#define BL_TAIL (BL_SPAN_S / 60 * 40)    /* a day of lines, at most 40 bytes each */
+#define BL_TAIL (BL_SPAN_S / 60 * 80)    /* a day of lines, at most 80 bytes each */
 
 static bool bl_on(void) { return global_settings.sloppy_battery_log != 0; }
 
@@ -20,6 +20,14 @@ struct bl_pt { int32_t t; int8_t level; uint8_t flags; uint16_t mv; };
 #define BL_CHARGING 1
 #define BL_SCREEN   2
 #define BL_PLAYING  4
+
+/* What explains a drain, after the six the graph reads: the main loop's
+ * passes and the player's processor time and wake-ups since the last line,
+ * Wi-Fi (0 off, 1 resting, 2 on, 3 joined), Bluetooth (0 off, 1 on,
+ * 2 linked, 3 carrying music), the brightness, the panel awake, the clock. */
+#define BL_HEAD "time,level,mv,charging,screen,playing,loops,cpu_ms,wakes,wifi,bt,bright,lcd,mhz\n"
+static uint32_t bl_loops;                /* counted by the main loop */
+static int bl_extra(char *b, int n);     /* sloppy.c, where the radios are known */
 
 static uint32_t bl_writes;               /* lines written this session, for the tests */
 static void bl_write(void)
@@ -32,14 +40,15 @@ static void bl_write(void)
 #else
     bool charging = false;
 #endif
-    char b[64];
-    int n = snprintf(b, sizeof b, "%ld,%d,%d,%d,%d,%d\n", (long)time(NULL), level, battery_voltage(),
+    char b[128];
+    int n = snprintf(b, sizeof b, "%ld,%d,%d,%d,%d,%d", (long)time(NULL), level, battery_voltage(),
                      charging, !wallpaper_screen_dark, is_playing());
+    n += bl_extra(b + n, (int)sizeof b - n);
     mkdir(ROCKBOX_DIR "/sloppy");
     int fd = open(BL_FILE, O_WRONLY | O_APPEND | O_CREAT, 0666);
     if (fd < 0) return;
     off_t size = lseek(fd, 0, SEEK_END);
-    if (size == 0) write(fd, "time,level,mv,charging,screen,playing\n", 38);
+    if (size == 0) write(fd, BL_HEAD, sizeof BL_HEAD - 1);
     bool full = size > BL_MAX_BYTES;
     if (!full && write(fd, b, n) == n) bl_writes++;
     close(fd);

@@ -1699,33 +1699,140 @@ static void snd_width_row_deleted(lv_event_t *e) { (void)e; snd_width_row = NULL
  * sets how loud each ear's own side stays, how much of the other side comes
  * across, and how much of that side's treble is cut, from where. The
  * settings are Rockbox's, in tenths of a dB; a step here is half a dB. */
-static lv_obj_t *snd_cf_kind_row, *snd_cf_rows[4];
+static lv_obj_t *snd_cf_kind_row, *snd_cf_rows[4], *snd_ir_row;
+/* The third kind is ours: the sound through an impulse response from a WAV
+ * file on the card (sloppy_ir.c), in place of Rockbox's crossfeed. */
+#define SND_CF_FILE 3
+#define IR_DIR "/Impulse responses"
 static int snd_cf_kind = CROSSFEED_TYPE_MEIER;   /* the kind the switch brings back */
 static void fmt_half_db(char *b, int n, int v) { snprintf(b, n, "%s%d.%d dB", v < 0 ? "-" : "", (v < 0 ? -v : v) / 2, (v < 0 ? -v : v) % 2 * 5); }
 static void fmt_cf_hz(char *b, int n, int v) { snprintf(b, n, "%d Hz", v * 100); }
+static const char *ir_why_words(int why)
+{
+    switch (why)
+    {
+    case SL_IR_E_OPEN: return "The file could not be opened";
+    case SL_IR_E_NOTWAV: return "This file isn't a WAV sound file";
+    case SL_IR_E_FORMAT: return "This WAV's format isn't supported";
+    case SL_IR_E_CHANNELS: return "It needs one, two or four channels";
+    case SL_IR_E_EMPTY: return "This file is silent";
+    default: return "Not enough memory for this file";
+    }
+}
+/* a file's name without its .wav */
+static void ir_title(char *b, size_t n, const char *file)
+{
+    size_t len = strlen(file);
+    if (len > 4 && !strcasecmp(file + len - 4, ".wav")) len -= 4;
+    snprintf(b, n, "%.*s", (int)len, file);
+}
+static const char *ir_row_text(void)
+{
+    static char b[64];
+    if (!global_settings.sloppy_ir_file[0]) return "Choose a file";
+    ir_title(b, sizeof b, (const char *)global_settings.sloppy_ir_file);
+    return b;
+}
+/* the settings, put to work: the file read and run, or the stage off. why: the reason a file was not taken */
+static bool ir_apply(int *why)
+{
+    char path[MAX_PATH];
+    if (why) *why = SL_IR_OK;
+    if (!global_settings.sloppy_ir_on || !global_settings.sloppy_ir_file[0]) return sl_ir_use(NULL, NULL);
+    snprintf(path, sizeof path, IR_DIR "/%s", (const char *)global_settings.sloppy_ir_file);
+    return sl_ir_use(path, why);
+}
 static void snd_cf_show(void)
 {
-    int t = global_settings.crossfeed;
+    bool on = global_settings.crossfeed != CROSSFEED_TYPE_NONE || global_settings.sloppy_ir_on;
     if (snd_cf_kind_row)
     {
-        lv_obj_update_flag(snd_cf_kind_row, LV_OBJ_FLAG_HIDDEN, t == CROSSFEED_TYPE_NONE);
-        opt_chips_mark(snd_cf_kind_row, snd_cf_kind == CROSSFEED_TYPE_CUSTOM);
+        lv_obj_update_flag(snd_cf_kind_row, LV_OBJ_FLAG_HIDDEN, !on);
+        opt_chips_mark(snd_cf_kind_row, snd_cf_kind - 1);
     }
     for (int i = 0; i < (int)ARRAYLEN(snd_cf_rows); i++)
-        if (snd_cf_rows[i]) lv_obj_update_flag(snd_cf_rows[i], LV_OBJ_FLAG_HIDDEN, t != CROSSFEED_TYPE_CUSTOM);
+        if (snd_cf_rows[i]) lv_obj_update_flag(snd_cf_rows[i], LV_OBJ_FLAG_HIDDEN, global_settings.crossfeed != CROSSFEED_TYPE_CUSTOM);
+    if (snd_ir_row) lv_obj_update_flag(snd_ir_row, LV_OBJ_FLAG_HIDDEN, !global_settings.sloppy_ir_on);
 }
-static void snd_cf_rows_deleted(lv_event_t *e) { (void)e; snd_cf_kind_row = NULL; memset(snd_cf_rows, 0, sizeof snd_cf_rows); }
+static void snd_cf_rows_deleted(lv_event_t *e) { (void)e; snd_cf_kind_row = snd_ir_row = NULL; memset(snd_cf_rows, 0, sizeof snd_cf_rows); }
 static void snd_crossfeed(int on)
 {
-    global_settings.crossfeed = on ? snd_cf_kind : CROSSFEED_TYPE_NONE;
+    bool file = on && snd_cf_kind == SND_CF_FILE;
+    global_settings.crossfeed = on && !file ? snd_cf_kind : CROSSFEED_TYPE_NONE;
     dsp_set_crossfeed_type(global_settings.crossfeed);
+    global_settings.sloppy_ir_on = file;
+    int why;
+    if (!ir_apply(&why)) toast_warn(ir_why_words(why));   /* the file went from the card, or went bad: said, and nothing runs */
     snd_cf_show();
 }
 static void snd_cf_kind_pick(int i)
 {
-    snd_cf_kind = i ? CROSSFEED_TYPE_CUSTOM : CROSSFEED_TYPE_MEIER;
+    snd_cf_kind = i == 2 ? SND_CF_FILE : i ? CROSSFEED_TYPE_CUSTOM : CROSSFEED_TYPE_MEIER;
     snd_crossfeed(1);
 }
+/* The WAV files in the card's folder, one a row; a tap reads it, and it is the one in use from then on */
+#define IR_FILES_MAX 64
+static char (*ir_names)[64];
+static void ir_names_deleted(lv_event_t *e) { (void)e; free(ir_names); ir_names = NULL; }
+static int ir_name_cmp(const void *a, const void *b) { return strcasecmp(a, b); }
+static void ir_pick_cb(lv_event_t *e)
+{
+    int k = (int)(intptr_t)lv_event_get_user_data(e), why;
+    char path[MAX_PATH];
+    if (!ir_names) return;
+    snprintf(path, sizeof path, IR_DIR "/%s", ir_names[k]);
+    if (!sl_ir_use(path, &why))
+    {
+        toast_warn(ir_why_words(why));
+        ir_apply(NULL);                  /* the one in use before goes on */
+        return;
+    }
+    strlcpy((char *)global_settings.sloppy_ir_file, ir_names[k], sizeof global_settings.sloppy_ir_file);
+    if (settings_save() != 0) toast_warn("Could not save settings");
+    if (snd_ir_row) lv_label_set_text(lv_obj_get_child(snd_ir_row, 1), sl_tr(ir_row_text()));
+    page_pop();
+}
+static void ir_files_page(void)
+{
+    lv_obj_t *p, *body = page_new("Impulse responses", &p);
+    free(ir_names);
+    ir_names = calloc(IR_FILES_MAX, sizeof *ir_names);
+    lv_obj_add_event_cb(p, ir_names_deleted, LV_EVENT_DELETE, NULL);
+    int n = 0;
+    DIR *d = ir_names ? opendir(IR_DIR) : NULL;
+    struct dirent *ent;
+    while (d && n < IR_FILES_MAX && (ent = readdir(d)) != NULL)
+    {
+        if (ent->d_name[0] == '.' || !sl_suffix(ent->d_name, ".wav") || strlen(ent->d_name) >= sizeof ir_names[0]) continue;
+        strlcpy(ir_names[n++], ent->d_name, sizeof ir_names[0]);
+    }
+    if (d) closedir(d);
+    if (n) qsort(ir_names, n, sizeof ir_names[0], ir_name_cmp);
+    if (sl_ir_active())
+    {
+        int ch = 0;
+        sl_ir_stats(NULL, &ch, NULL, NULL);
+        lv_obj_t *g = set_group(body, "IN USE");
+        lv_obj_t *r = set_action_sub(g, LV_SYMBOL_AUDIO, 0x1fb39a, ir_row_text(),
+                                     ch == 4 ? "Each speaker to each ear" : ch == 2 ? "Left and right, each its own" : "The same for both sides", NULL, NULL);
+        if (!sl_zune()) lv_obj_add_flag(lv_obj_get_child(r, 3), LV_OBJ_FLAG_HIDDEN);   /* it leads nowhere: no chevron (name, line, icon, chevron) */
+    }
+    if (n)
+    {
+        lv_obj_t *g = set_group(body, "On the card");
+        for (int k = 0; k < n; k++)
+        {
+            char name[64];
+            ir_title(name, sizeof name, ir_names[k]);
+            set_action(g, LV_SYMBOL_AUDIO, 0x4f7fe0, name, NULL, ir_pick_cb, (void *)(intptr_t)k);
+        }
+    }
+    else
+        sl_empty(body, IC_HEADPHONES, 96, "No impulse responses yet",
+                 "Copy WAV files into a folder named Impulse responses on the card, then come back. One, two or four channels.", 40);
+    page_push(p);
+}
+static void ir_open_cb(lv_event_t *e) { (void)e; ir_files_page(); }
 static void snd_cf_cross_apply(void)
 {
     dsp_set_crossfeed_cross_params((int)global_settings.crossfeed_cross_gain, (int)global_settings.crossfeed_hf_attenuation,
@@ -2031,16 +2138,18 @@ static void sound_page(void)
                                global_settings.stereo_width, &snd_width_o);
     lv_obj_add_event_cb(snd_width_row, snd_width_row_deleted, LV_EVENT_DELETE, NULL);
     lv_obj_update_flag(snd_width_row, LV_OBJ_FLAG_HIDDEN, global_settings.channel_config == SOUND_CHAN_MONO);
-    opt_switch(c, "Crossfeed", global_settings.crossfeed != 0, snd_crossfeed);
+    opt_switch(c, "Crossfeed", global_settings.crossfeed != 0 || global_settings.sloppy_ir_on, snd_crossfeed);
     {
-        static const char *const kinds[] = { "Standard", "Custom" };
-        if (global_settings.crossfeed) snd_cf_kind = global_settings.crossfeed == CROSSFEED_TYPE_CUSTOM ? CROSSFEED_TYPE_CUSTOM : CROSSFEED_TYPE_MEIER;
-        snd_cf_kind_row = opt_chips(c, kinds, 2, snd_cf_kind == CROSSFEED_TYPE_CUSTOM, snd_cf_kind_pick);
+        static const char *const kinds[] = { "Standard", "Custom", "From a file" };
+        if (global_settings.sloppy_ir_on) snd_cf_kind = SND_CF_FILE;
+        else if (global_settings.crossfeed) snd_cf_kind = global_settings.crossfeed == CROSSFEED_TYPE_CUSTOM ? CROSSFEED_TYPE_CUSTOM : CROSSFEED_TYPE_MEIER;
+        snd_cf_kind_row = opt_chips(c, kinds, 3, snd_cf_kind - 1, snd_cf_kind_pick);
         lv_obj_add_event_cb(snd_cf_kind_row, snd_cf_rows_deleted, LV_EVENT_DELETE, NULL);
         snd_cf_rows[0] = opt_slider(c, "Direct sound", -12, 0, (int)global_settings.crossfeed_direct_gain / 5, &snd_cf_direct_o);
         snd_cf_rows[1] = opt_slider(c, "Crossfeed level", -24, -6, (int)global_settings.crossfeed_cross_gain / 5, &snd_cf_cross_o);
         snd_cf_rows[2] = opt_slider(c, "Treble cut", -48, -12, (int)global_settings.crossfeed_hf_attenuation / 5, &snd_cf_hf_o);
         snd_cf_rows[3] = opt_slider(c, "Treble cut from", 5, 20, (int)global_settings.crossfeed_hf_cutoff / 100, &snd_cf_cut_o);
+        snd_ir_row = set_action_sub(c, NULL, 0, "Response", ir_row_text(), ir_open_cb, NULL);
         snd_cf_show();
     }
 
@@ -2904,6 +3013,7 @@ static void settings_startup(void)
 #endif
     sloppy_boot_mark("bluetooth");
     tone_apply_all();                    /* Tone tuning and the EQ's preamp ride on what Rockbox set up */
+    ir_apply(NULL);                      /* and the impulse response, when one was in use */
     sloppy_boot_mark("tone");
     if (global_settings.sloppy_boot_volume >= 0)
     {

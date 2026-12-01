@@ -148,11 +148,61 @@ static void lag_audio(void)
  * recorded. A skip waits for the new song, or a restart for the clock to
  * go back; until then the old one is still playing. The time is an upper
  * bound: a loop pass and 40 ms of sound late at most. */
-static struct { uint32_t at; unsigned long el, first_el; const char *what; bool skip, first; char path[MAX_PATH]; } heard;
+static struct { uint32_t at, changed; unsigned long el, first_el; const char *what; bool skip, first; char path[MAX_PATH]; } heard;
+/* What the audio thread did since the start was asked for: each message it
+ * took and how long its handling held the thread. apps/playback.c tells,
+ * from its own thread (Rockbox's threads take turns: no lock). Said only
+ * when the sound came late: a skip took 5.7 s and 8.7 s on an R1 (1 Dec),
+ * two users say 5 to 6 s, and the log did not say where the time went. */
+#define HEARD_SLOW_MS 2500
+static struct { uint32_t at; long id; unsigned ms; } heard_steps[20];
+static int heard_nsteps;
+void sl_audio_step(long id, unsigned ms)
+{
+    if (!heard.at || heard_nsteps >= (int)(sizeof heard_steps / sizeof heard_steps[0])) return;
+    if (id == SYS_TIMEOUT && ms < 50) return;              /* the thread's idle beat */
+    heard_steps[heard_nsteps].at = sl_ms() - heard.at;
+    heard_steps[heard_nsteps].id = id;
+    heard_steps[heard_nsteps++].ms = ms;
+}
+static const char *heard_step_name(long id)
+{
+    switch (id)
+    {
+    case Q_AUDIO_PLAY: return "play";
+    case Q_AUDIO_STOP: return "stop";
+    case Q_AUDIO_SKIP: return "skip";
+    case Q_AUDIO_TRACK_CHANGED: return "track changed";
+    case Q_AUDIO_FILL_BUFFER: return "fill buffer";
+    case Q_AUDIO_BUFFERING: return "buffering";
+    case Q_AUDIO_FINISH_LOAD_TRACK: return "tags read";
+    case Q_AUDIO_HANDLE_FINISHED: return "handle read";
+    case Q_AUDIO_CODEC_SEEK_COMPLETE: return "seek done";
+    case Q_AUDIO_CODEC_COMPLETE: return "codec done";
+    case SYS_TIMEOUT: return "idle";
+    default: return NULL;
+    }
+}
+static void heard_slow(unsigned long ms)
+{
+    char b[480];
+    int n = snprintf(b, sizeof b, "play: slow start (%lu ms): the song changed after %u ms; the audio thread:", ms, (unsigned)heard.changed);
+    for (int i = 0; i < heard_nsteps && n < (int)sizeof b - 40; i++)
+    {
+        const char *name = heard_step_name(heard_steps[i].id);
+        if (name) n += snprintf(b + n, sizeof b - n, " +%u %s %u ms,", (unsigned)heard_steps[i].at, name, heard_steps[i].ms);
+        else n += snprintf(b + n, sizeof b - n, " +%u #%ld %u ms,", (unsigned)heard_steps[i].at, heard_steps[i].id, heard_steps[i].ms);
+    }
+    if (!heard_nsteps) snprintf(b + n, sizeof b - n, " nothing told");
+    else if (n > 0 && b[n - 1] == ',') b[n - 1] = '\0';
+    sl_log("%s", b);
+}
 static void heard_ask(const char *what, bool skip)
 {
     struct mp3entry *id3 = (audio_status() & AUDIO_STATUS_PLAY) ? audio_current_track() : NULL;
     heard.at = sl_ms();
+    heard.changed = 0;
+    heard_nsteps = 0;
     heard.what = what;
     heard.skip = skip;
     heard.first = false;
@@ -165,13 +215,14 @@ static void heard_poll(void)
     uint32_t ms = sl_ms() - heard.at;
     if (ms > 10000)
     {
-        if (lag_on()) sl_log("play: no sound 10 s after %s", heard.what);
+        if (lag_on()) { sl_log("play: no sound 10 s after %s", heard.what); heard_slow(ms); }
         heard.at = 0;
         return;
     }
     int st = audio_status();
     struct mp3entry *id3 = audio_current_track();
     if (!id3 || !(st & AUDIO_STATUS_PLAY) || (st & AUDIO_STATUS_PAUSE)) return;
+    if (!heard.changed && strcmp(id3->path, heard.path)) heard.changed = ms ? ms : 1;   /* 0 is "not yet" */
     if (heard.skip && !strcmp(id3->path, heard.path) && id3->elapsed + 1000 > heard.el) return;
     if (!heard.first || id3->elapsed < heard.first_el)
     {
@@ -181,6 +232,7 @@ static void heard_poll(void)
     }
     if (id3->elapsed < heard.first_el + 40) return;
     if (lag_on()) sl_log("play: sound within %lu ms of %s", (unsigned long)ms, heard.what);
+    if (lag_on() && ms >= HEARD_SLOW_MS) heard_slow(ms);
     heard.at = 0;
 }
 

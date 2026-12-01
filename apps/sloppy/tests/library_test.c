@@ -12,6 +12,7 @@
 static int allocation, fail_at = -1, outstanding, search_open, searches;
 static int rows = 64, cursor, unique_albums;
 static bool compilation;   /* every album by Various Artists, every song by its own */
+static bool half_tagged;   /* with loose_comp: the album artist on every other song only */
 static bool loose_comp;    /* one album title in one folder, four song artists, no album artist tag */
 static bool usable = true, search_ok = true, long_tags, blanked;   /* blanked: every fifth name taken out by an update */
 static char cue_root[512];   /* cue tests: songs are real files under it, 40 minutes long */
@@ -80,7 +81,7 @@ bool tagcache_retrieve(struct tagcache_search *s, int idx, int tag, char *b, lon
         else if (loose_comp) strlcpy(b, "Mixtape", size);
         else snprintf(b, size, "Album %d", unique_albums ? idx : idx / 8);
     }
-    else if (tag == tag_albumartist) { if (!compilation) { b[0] = 0; return false; } strlcpy(b, "Various Artists", size); }
+    else if (tag == tag_albumartist) { if (!compilation && !(half_tagged && idx % 2 == 0)) { b[0] = 0; return false; } strlcpy(b, half_tagged ? "The Label" : "Various Artists", size); }
     else if (tag == tag_genre) { if (idx % 3 == 2) return false; snprintf(b, size, "Genre %d", idx / 48); }
     else snprintf(b, size, "Artist %d", loose_comp ? idx % 4 : idx / 16);
     return true;
@@ -328,6 +329,17 @@ int main(void)
     sl_lib_free(); assert_empty();
     assert(finish_load(sl_lib_begin()) == SL_LIB_READY && sl_lib.n_albums == 1);   /* from the cache too */
     sl_lib_free(); assert_empty(); clear_cache(); loose_comp = false;
+    /* the album artist on half of its songs only: still one album, under that name, each song its own artist */
+    rows = 32; loose_comp = true; half_tagged = true; clear_cache();
+    assert(finish_load(sl_lib_begin()) == SL_LIB_READY);
+    assert(sl_lib.n_albums == 1 && sl_lib.albums[0].n_tracks == 32 && !strcmp(sl_lib.albums[0].artist, "The Label"));
+    for (int i = 0; i < 32; i++) assert(!strncmp(sl_track_artist(i), "Artist ", 7) && sl_lib.tracks[i].album == 0);
+    sl_lib_free(); assert_empty();
+    assert(finish_load(sl_lib_begin()) == SL_LIB_READY && sl_lib.n_albums == 1);   /* from the cache too */
+    sl_lib_free(); assert_empty();
+    sl_lib_keep_apart = true;                        /* Join compilations off: the tagged half, and the two song artists of the rest */
+    assert(finish_load(sl_lib_begin()) == SL_LIB_READY && sl_lib.n_albums == 3);
+    sl_lib_free(); assert_empty(); sl_lib_keep_apart = false; clear_cache(); loose_comp = false; half_tagged = false;
     /* Join compilations off: the same songs stay an album per song artist,
      * and a cache read joined is read again */
     rows = 32; loose_comp = true; clear_cache();

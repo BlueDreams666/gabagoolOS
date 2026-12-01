@@ -2432,6 +2432,21 @@ T = [
 ('Crossfeed level', 'Nivel de crossfeed', 'Niveau de crossfeed', 'Crossfeed-Pegel', 'עוצמת המיזוג'),
 ('Treble cut', 'Corte de agudos', 'Coupe des aigus', 'Höhenabsenkung', 'הנחתת טרבל'),
 ('Treble cut from', 'Agudos desde', 'Aigus à partir de', 'Höhen ab', 'טרבל החל מ־'),
+('From a file', 'Desde un archivo', 'Depuis un fichier', 'Aus Datei', 'מקובץ'),
+('Response', 'Respuesta', 'Réponse', 'Impulsantwort', 'תגובה'),
+('Choose a file', 'Elige un archivo', 'Choisir un fichier', 'Datei wählen', 'בחירת קובץ'),
+('Impulse responses', 'Respuestas al impulso', 'Réponses impulsionnelles', 'Impulsantworten', 'תגובות הלם'),
+('Each speaker to each ear', 'Cada altavoz a cada oído', 'Chaque enceinte vers chaque oreille', 'Jeder Lautsprecher zu jedem Ohr', 'כל רמקול לכל אוזן'),
+('Left and right, each its own', 'Izquierda y derecha, cada una la suya', 'Gauche et droite, chacune la sienne', 'Links und rechts, jede Seite für sich', 'שמאל וימין, לכל צד משלו'),
+('The same for both sides', 'La misma para ambos lados', 'La même pour les deux côtés', 'Dieselbe für beide Seiten', 'אותה תגובה לשני הצדדים'),
+('No impulse responses yet', 'Aún no hay respuestas al impulso', 'Pas encore de réponses impulsionnelles', 'Noch keine Impulsantworten', 'אין עדיין תגובות הלם'),
+('Copy WAV files into a folder named Impulse responses on the card, then come back. One, two or four channels.', 'Copia archivos WAV a una carpeta llamada Impulse responses en la tarjeta y vuelve. Uno, dos o cuatro canales.', 'Copiez des fichiers WAV dans un dossier nommé Impulse responses sur la carte, puis revenez. Un, deux ou quatre canaux.', 'Kopiere WAV-Dateien in einen Ordner namens Impulse responses auf der Karte und komm zurück. Ein, zwei oder vier Kanäle.', 'העתיקו קובצי WAV לתיקייה בשם Impulse responses בכרטיס, ואז חזרו. ערוץ אחד, שניים או ארבעה.'),
+('The file could not be opened', 'No se pudo abrir el archivo', "Impossible d'ouvrir le fichier", 'Die Datei ließ sich nicht öffnen', 'לא ניתן היה לפתוח את הקובץ'),
+("This file isn't a WAV sound file", 'Este archivo no es un WAV', "Ce fichier n'est pas un fichier WAV", 'Diese Datei ist keine WAV-Datei', 'הקובץ הזה אינו קובץ WAV'),
+("This WAV's format isn't supported", 'El formato de este WAV no es compatible', "Le format de ce WAV n'est pas pris en charge", 'Das Format dieser WAV-Datei wird nicht unterstützt', 'הפורמט של קובץ ה-WAV הזה אינו נתמך'),
+('It needs one, two or four channels', 'Necesita uno, dos o cuatro canales', 'Il faut un, deux ou quatre canaux', 'Es braucht einen, zwei oder vier Kanäle', 'נדרשים ערוץ אחד, שניים או ארבעה'),
+('This file is silent', 'Este archivo está en silencio', 'Ce fichier est silencieux', 'Diese Datei ist stumm', 'הקובץ הזה שקט לגמרי'),
+('Not enough memory for this file', 'No hay memoria suficiente para este archivo', 'Pas assez de mémoire pour ce fichier', 'Nicht genug Speicher für diese Datei', 'אין מספיק זיכרון לקובץ הזה'),
 ]
 
 

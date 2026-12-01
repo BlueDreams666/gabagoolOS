@@ -153,7 +153,13 @@ static void f_batlog_tests(void) {
     /* on by default: the first line a little after the start, then one a minute, never two at once */
     global_settings.sloppy_battery_log = 1;
     bl_write();
-    assert(fake_has(BL_FILE, "time,level,mv,charging,screen,playing\n") && fake_has(BL_FILE, ",83,4012,"));
+    assert(fake_has(BL_FILE, BL_HEAD) && fake_has(BL_FILE, ",83,4012,"));
+    {   /* a line: the six the graph reads, then the eight that explain a drain */
+        char line[160]; int fd_ = open(BL_FILE, O_RDONLY); int got_ = read(fd_, line, sizeof line - 1); close(fd_);
+        assert(got_ > (int)sizeof BL_HEAD); line[got_] = '\0';
+        int commas = 0; for (char *q = line + sizeof BL_HEAD - 1; *q && *q != '\n'; q++) commas += *q == ',';
+        assert(commas == 13);
+    }
     uint32_t w0 = bl_writes;
     bl_tick(); bl_tick(); bl_tick();
     assert(bl_writes == w0);                     /* each call costs a comparison, no write */

@@ -130,6 +130,10 @@ static void put_dec(int fd, long v)
     put_str(fd, buf + i);
 }
 
+/* the application's, when it has one: a line for the log, or NULL. Read in
+ * a signal handler: it must only hand back a pointer. */
+extern const char *crashlog_note(void) __attribute__((weak));
+
 int crashlog_callers(unsigned long sp, unsigned long *out, int max)
 {
     /* 128 words stays within the frames of the calls that crashed */
@@ -181,6 +185,15 @@ int crashlog_write(int sig, unsigned long pc, unsigned long ra,
     put_str(fd, "\nversion ");
     put_str(fd, rbversion);
     put_str(fd, "\n");
+    /* what the player was on, if it says: a database scan's file (a tag
+     * reader that crashes on one song stops every scan at that song) */
+    const char *note = crashlog_note ? crashlog_note() : NULL;
+    if (note && note[0])
+    {
+        put_str(fd, "on: ");
+        put_str(fd, note);
+        put_str(fd, "\n");
+    }
     if (where == CRASHLOG_SPOOL)
     {
         if (crashlog_card_gone)

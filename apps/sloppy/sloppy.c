@@ -41,12 +41,14 @@
 #include "power.h"
 #include "audio.h"
 #include "playback.h"
+#include "audio_thread.h"
 #include "playlist.h"
 #include "buffering.h"
 #include "settings.h"
 #include "sound.h"
 #include "eq.h"
 #include "crossfeed.h"
+#include "sloppy_ir.h"
 #include "tdspeed.h"
 #include "usb.h"
 #ifdef HAVE_GENERAL_PURPOSE_LED
@@ -1875,7 +1877,7 @@ static bool play_list_now(const int *tracks, int n, int start, bool shuffle)
     if (n > LF_FIRST * 2)
     {
         /* laid out here: from the song picked to the end, then the start
-         * (in order); or the song picked first and the rest shuffled */
+         * (in order); or all of it shuffled, as the short list below is */
         int *ord = malloc((size_t)n * sizeof *ord);
         if (ord)
         {
@@ -1883,7 +1885,8 @@ static bool play_list_now(const int *tracks, int n, int start, bool shuffle)
             if (shuffle)
             {
                 srand(sl_shuffle_seed());
-                for (int i = n - 1; i > 1; i--) { int j = 1 + rand() % i, x = ord[i]; ord[i] = ord[j]; ord[j] = x; }
+                /* the first song too: Shuffle all asks from 0, and began on the library's first title every time */
+                for (int i = n - 1; i > 0; i--) { int j = rand() % (i + 1), x = ord[i]; ord[i] = ord[j]; ord[j] = x; }
             }
             if (sl_new_list(NULL) < 0) { free(ord); toast_warn("Could not create playlist"); return false; }
             int i = 0;
@@ -9292,6 +9295,53 @@ static void sl_audio_watch(void)
 #endif
 }
 
+/* the battery log's second half (sloppy_batlog.inc): one getrusage and one
+ * small file read a minute */
+/* Once a start, in the log: what this kernel offers for sleeping, so the
+ * dark state can be designed from what is there and not from a guess. */
+static void bl_probe(void)
+{
+    static const char * const f[] = {
+        "/sys/power/state", "/sys/power/mem_sleep", "/sys/power/autosleep", "/sys/power/wake_lock",
+        "/sys/power/wakeup_count", "/sys/class/rtc/rtc0/wakealarm",
+        "/sys/devices/system/cpu/cpuidle/current_driver",
+        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors",
+    };
+    for (unsigned i = 0; i < sizeof f / sizeof *f; i++)
+    {
+        char v[96] = "";
+        FILE *fp = fopen(f[i], "r");
+        if (fp)
+        {
+            size_t got = fread(v, 1, sizeof v - 1, fp);
+            fclose(fp);
+            v[got] = '\0';
+            for (char *q = v; *q; q++) if (*q == '\n') *q = ' ';
+        }
+        sl_log("power probe: %s: %s", f[i], fp ? v : "not there");
+    }
+}
+
+static int bl_extra(char *b, int n)
+{
+    static struct rusage was;
+    static uint32_t loops_was;
+    static bool probed;
+    struct rusage ru;
+    if (!probed) { probed = true; bl_probe(); }
+    getrusage(RUSAGE_SELF, &ru);
+    long cpu_ms = (ru.ru_utime.tv_sec - was.ru_utime.tv_sec + ru.ru_stime.tv_sec - was.ru_stime.tv_sec) * 1000L
+                  + (ru.ru_utime.tv_usec - was.ru_utime.tv_usec + ru.ru_stime.tv_usec - was.ru_stime.tv_usec) / 1000;
+    long wakes = ru.ru_nvcsw - was.ru_nvcsw;
+    uint32_t loops = bl_loops - loops_was;
+    was = ru; loops_was = bl_loops;
+    int wifi = !global_settings.sloppy_wifi ? 0 : wf_resting ? 1 : wf_st.connected ? 3 : 2;
+    int bt = !sl_bt_state.enabled ? 0 : !sl_bt_state.connected ? 1 : sl_bt_streaming() ? 3 : 2;
+    long khz = devhud_read_long("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
+    return snprintf(b, n, ",%lu,%ld,%ld,%d,%d,%d,%d,%ld\n", (unsigned long)loops, cpu_ms, wakes, wifi, bt,
+                    global_settings.brightness, lcd_active(), khz > 0 ? khz / 1000 : 0);
+}
+
 static void periodic(lv_timer_t *t)
 {
     /* dark, nobody sees the labels: once a second keeps play counts,
@@ -9536,6 +9586,13 @@ static void sl_card_sync(uint32_t now)
     card_sync_at = t0;
     card_sync_took = sl_ms() - t0;
 }
+/* the file a database scan is on, for a crash's log and a freeze's line
+ * (firmware/target/hosted/crashlog-linux.c calls this from its handler) */
+const char *crashlog_note(void)
+{
+    const char *cur = (const char *)tagcache_get_stat()->curentry;
+    return cur && cur[0] ? cur : NULL;
+}
 static void *sl_watchdog(void *arg)
 {
     (void)arg;
@@ -9570,6 +9627,13 @@ static void *sl_watchdog(void *arg)
                          (void *)tick_task_now, tick_skipped, doing, sl_mem_available_kb());
         if (n <= 0 || log_fd < 0) continue;
         syscall(SYS_write, log_fd, b, (size_t)(n < (int)sizeof b ? n : (int)sizeof b - 1));
+        /* a scan holding the loop: on which file (GitHub #7: 40 s in 'tagcache', the file unknown) */
+        const char *scan = crashlog_note();
+        if (scan)
+        {
+            n = snprintf(b, sizeof b, "watchdog: the database scan is on %.300s\n", scan);
+            if (n > 0) syscall(SYS_write, log_fd, b, (size_t)(n < (int)sizeof b ? n : (int)sizeof b - 1));
+        }
         syscall(SYS_fsync, log_fd);
         if (!snapped && snaps < 8 && now - beat >= 3000)
         {
@@ -9915,6 +9979,7 @@ static void sloppy_run(void)
          * which wakes the wait below and the reading resumes at once. */
         bool deep = !busy && !wallpaper_screen_dark && lib_state == SL_LIB_READY && !art_pending &&
                     touch_idle(now);
+        bl_loops++;
         if (wallpaper_screen_dark) touch_dark_poll();
         /* With the touch reader stopped, a timer still due within two
          * frames is a page drawing its own animation (a canvas, a ticker):

@@ -511,6 +511,8 @@ struct user_settings
     int sloppy_album_badges;     /* album covers wear their quality (Lossy, CD, Hi-Res, DSD): 0 off, 1 on */
     int sloppy_album_no_artist;  /* album grids: 0 (default) the artist under each title, 1 the title alone */
     int sloppy_files_delete;     /* Files may delete from the card (always after a yes): 0 (default) no, 1 yes */
+    int sloppy_ir_on;            /* the sound runs through an impulse response from a file: 0 (default) no, 1 yes */
+    unsigned char sloppy_ir_file[64]; /* its name in the card's Impulse responses folder; empty: none chosen */
     int sloppy_np_status;        /* Now Playing keeps the status bar (volume, clock, battery) over the cover: 0 off, 1 on */
     int sloppy_love_star;        /* a favourite is marked with: 0 a heart, 1 a star */
     int sloppy_lyrics_size;      /* lyrics: 0 small, 1 standard, 2 large, 3 extra large (on top of Text size) */

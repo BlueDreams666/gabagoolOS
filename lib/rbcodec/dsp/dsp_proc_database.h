@@ -42,6 +42,9 @@ DSP_PROC_DB_START
 #endif
     DSP_PROC_DB_ITEM(RESAMPLE)      /* resampler providing output frequency */
     DSP_PROC_DB_ITEM(CROSSFEED)     /* stereo crossfeed */
+#ifdef HAVE_SLOPPY_UI
+    DSP_PROC_DB_ITEM(CONVOLVER)     /* an impulse response from a file (apps/sloppy/sloppy_ir_dsp.c) */
+#endif
     DSP_PROC_DB_ITEM(EQUALIZER)     /* n-band equalizer */
 #ifdef HAVE_SW_TONE_CONTROLS
     DSP_PROC_DB_ITEM(TONE_CONTROLS) /* bass and treble */

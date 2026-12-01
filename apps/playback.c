@@ -3698,11 +3698,20 @@ static void audio_on_audio_flush(void)
     }
 }
 
+#ifdef HAVE_SLOPPY_UI
+void sl_audio_step(long id, unsigned ms);
+#endif
+
 /* Called by audio thread when playback is started */
 void audio_playback_handler(struct queue_event *ev)
 {
     while (1)
     {
+#ifdef HAVE_SLOPPY_UI
+        /* each message and how long its handling held this thread: said in
+         * the log when a song started late (apps/sloppy/sloppy_report.inc) */
+        long sl_step_id = ev->id, sl_step_at = current_tick;
+#endif
         switch (ev->id)
         {
         /** Codec and track change messages **/
@@ -3826,6 +3835,10 @@ void audio_playback_handler(struct queue_event *ev)
             /* LOGFQUEUE("audio < default : %08lX", ev->id); */
             break;
         } /* end switch */
+
+#ifdef HAVE_SLOPPY_UI
+        sl_audio_step(sl_step_id, (unsigned)(current_tick - sl_step_at) * (1000 / HZ));
+#endif
 
         switch (filling)
         {

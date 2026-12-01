@@ -307,7 +307,9 @@ static int cmp_artist(const void *a, const void *b)
 /* Albums of one title in one folder, each named after a different song
  * artist because none had an album artist tag, are one compilation: they
  * become a single album by Various Artists, every song keeping its own
- * artist. The emptied albums are removed and the rest renumbered. */
+ * artist. Where one album of that title in that folder does have the tag,
+ * the untagged ones join it instead, under its name. The emptied albums
+ * are removed and the rest renumbered. */
 static int jc_n;
 static const int *jc_first;              /* an album's first song, for its folder */
 static int jc_cmp(const void *a, const void *b)
@@ -333,9 +335,12 @@ static bool join_compilations(void)
     for (int a = 0; a < n_ra; a++) first[a] = -1;
     for (int i = 0; i < n_rt; i++)
         if (rt[i].album >= 0 && rt[i].album < n_ra && first[rt[i].album] < 0) first[rt[i].album] = i;
+    /* the tagged albums too: a compilation with the album artist on some
+     * of its songs only stayed in two or three parts (a user), the tagged
+     * songs one album and the rest one a song artist */
     int n = 0;
-    for (int a = 0; a < n_ra && a < cap_loose; a++)   /* "Singles" is ours, for songs with no album at all */
-        if (ra_loose[a] && first[a] >= 0 && strcmp(STR(ra[a].title), "Singles")) loose[n++] = a;
+    for (int a = 0; a < n_ra; a++)                    /* "Singles" is ours, for songs with no album at all */
+        if (first[a] >= 0 && strcmp(STR(ra[a].title), "Singles")) loose[n++] = a;
     jc_first = first;
     jc_n = n;
     if (n > 1) qsort(loose, n, sizeof *loose, jc_cmp);
@@ -346,12 +351,24 @@ static bool join_compilations(void)
     {
         int j = i + 1;
         while (j < n && jc_same(loose[i], loose[j])) j++;
-        if (j - i > 1)
+        /* of this title in this folder: how many untagged, how many tagged */
+        int nl = 0, nt = 0, tagged = -1, to = -1;
+        for (int k = i; k < j; k++)
         {
-            if (various < 0) various = arena_add("Various Artists");
-            if (various < 0) { free(first); free(loose); free(map); free(count); return false; }
-            int to = loose[i];
-            for (int k = i; k < j; k++) map[loose[k]] = to;
+            int a = loose[k];
+            if (a < cap_loose && ra_loose[a]) { nl++; if (to < 0) to = a; }
+            else { nt++; tagged = a; }
+        }
+        /* one tagged album takes the untagged rest under its own name; two
+         * tagged ones were told apart on purpose, and are left alone */
+        if (nl && nt == 1) to = tagged;
+        else if (nl < 2) to = -1;
+        if (to >= 0)
+        {
+            if (to != tagged && various < 0) various = arena_add("Various Artists");
+            if (to != tagged && various < 0) { free(first); free(loose); free(map); free(count); return false; }
+            for (int k = i; k < j; k++)
+                if (loose[k] < cap_loose && ra_loose[loose[k]]) map[loose[k]] = to;
             for (int t = 0; t < n_rt; t++)
             {
                 int a = rt[t].album;
@@ -359,7 +376,7 @@ static bool join_compilations(void)
                 if (rt[t].artist < 0) rt[t].artist = ra[a].artist;   /* the song keeps who it is by */
                 rt[t].album = to;
             }
-            ra[to].artist = various;
+            if (to != tagged) ra[to].artist = various;
             any = true;
         }
         i = j;

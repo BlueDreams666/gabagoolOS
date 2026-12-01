@@ -77,6 +77,8 @@ class Mips:
                 else: raise ValueError('op %08x at %x' % (ins, pc))
             elif op == 28 and fn == 0:                                    # madd
                 self.set_acc(self.acc() + s32(r[rs]) * s32(r[rt]))
+            elif op == 28 and fn == 4:                                    # msub
+                self.set_acc(self.acc() - s32(r[rs]) * s32(r[rt]))
             elif op == 31 and fn == 0:                                    # ext
                 wr = (rt, (r[rs] >> sa) & ((1 << (rd + 1)) - 1))
             elif op == 31 and fn == 4:                                    # ins
@@ -229,4 +231,5 @@ def main():
               % (k[0], k[1], min(stats[k])))
 
 
-main()
+if __name__ == '__main__':
+    main()

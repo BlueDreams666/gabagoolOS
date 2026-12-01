@@ -53,6 +53,35 @@ PY
 afconvert -f m4af -d aac "$S/t.wav" "$S/aac.m4a"
 afconvert -f m4af -d alac "$S/t.wav" "$S/alac.m4a"
 afconvert -f AIFF -d BEI16 "$S/t.wav" "$S/t.aiff"
+# afconvert's files carry no tags: the same AAC file with every tag the MP4
+# reader knows, first in its moov so the damage lands on them (GitHub #7: a
+# track number of 0 crashed the scan, and no seed had a track number at all)
+python3 -I - "$S/aac.m4a" "$S/tagged.m4a" <<'PY'
+import struct, sys
+def box(t, body): return struct.pack('>I', 8 + len(body)) + t + body
+def data(kind, body): return box(b'data', struct.pack('>II', kind, 0) + body)
+def text(t, v): return box(t, data(1, v.encode()))
+def free(name, v): return box(b'----', box(b'mean', b'\0\0\0\0com.apple.iTunes') + box(b'name', b'\0\0\0\0' + name.encode()) + data(1, v.encode()))
+ilst = box(b'ilst',
+    text(b'\xa9nam', 'Title') + text(b'\xa9ART', 'Artist') + text(b'aART', 'Album Artist') + text(b'\xa9alb', 'Album') +
+    text(b'\xa9grp', 'Group') + text(b'\xa9wrt', 'Composer') + text(b'\xa9cmt', 'Comment') + text(b'\xa9day', '1999-05-01') +
+    text(b'\xa9gen', 'Rock') + box(b'gnre', data(0, struct.pack('>H', 18))) +
+    box(b'trkn', data(0, struct.pack('>HHHH', 0, 3, 12, 0))) + box(b'disk', data(0, struct.pack('>HHH', 0, 1, 2))) +
+    box(b'covr', data(13, b'\xff\xd8\xff\xe0' + b'\0' * 28)) +
+    free('iTunSMPB', ' 00000000 00000840 000001C0 0000000000005622 00000000 00000000 00000000 00000000') +
+    free('replaygain_track_gain', '-6.50 dB') + free('replaygain_album_peak', '0.98') +
+    free('MusicBrainz Track Id', '0f0e0d0c-1111-2222-3333-444455556666') + free('album artist', 'AA') + free('composer', 'C'))
+udta = box(b'udta', box(b'meta', b'\0\0\0\0' + box(b'hdlr', b'\0' * 8 + b'mdirappl' + b'\0' * 9) + ilst))
+src = open(sys.argv[1], 'rb').read()
+out, at = b'', 0
+while at + 8 <= len(src):
+    size, kind = struct.unpack('>I4s', src[at:at + 8])
+    if size < 8: size = len(src) - at
+    out += box(b'moov', udta + src[at + 8:at + size]) if kind == b'moov' else src[at:at + size]
+    at += size
+assert b'ilst' in out
+open(sys.argv[2], 'wb').write(out)
+PY
 
 export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 status=0
