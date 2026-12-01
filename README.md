@@ -113,9 +113,11 @@ Three steps, about ten minutes. Back up your card first, just in case.
    from the [latest release](https://github.com/BlueDreams666/gabagoolOS/releases/latest).
 2. **Copy them to your card.** Unzip the zip onto the card. Put the `.upt` file
    on the card too, and rename it `r1.upt`. The card must end up with a
-   `.rockbox` folder at its top. Its name starts with a dot, so some computers
-   (Chromebooks, Windows, Linux) hide it or skip it: turn on showing hidden
-   files and check it is there, or the R1 says it cannot load Rockbox.
+   `.rockbox` folder at its top. Its name starts with a dot, so computers hide
+   it. On a Mac the unzipped folder looks empty until you press
+   Cmd + Shift + . (the period key). On Chromebooks, Windows and Linux, turn
+   on showing hidden files. Check `.rockbox` is on the card, or the R1 says
+   “Cannot boot Rockbox!”.
 3. **On the R1,** go to System > Firmware update > Via SD card.
 
 Done! Your R1 now starts in GabagoolOS. Want the HiBy software instead?
