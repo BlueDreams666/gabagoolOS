@@ -33,7 +33,7 @@
 #define SL_ABS_BOOKS     256              /* books on the card */
 #define SL_ABS_CH_MAX    600              /* chapters of a book */
 #define SL_ABS_BIG_MB    300              /* more than this: a word first */
-#define SL_ABS_UA "GabagoolOS/1.1 ( https://github.com/BlueDreams666/gabagoolOS )"
+#define SL_ABS_UA "GabagoolOS/1.1 ( https://github.com/SmallGaps/gabagoolOS )"
 /* the audiobook folder, as Rockbox names it (the setting's; the tests' sandbox moves it) */
 extern char sl_abs_folder[64];
 

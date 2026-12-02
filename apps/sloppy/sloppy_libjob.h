@@ -16,7 +16,7 @@ enum { SL_LIBJOB_LYRICS, SL_LIBJOB_COVERS, SL_LIBJOB_KINDS };
 enum { SL_LIBJOB_IDLE, SL_LIBJOB_RUNNING, SL_LIBJOB_WAITING, SL_LIBJOB_DONE, SL_LIBJOB_STOPPED, SL_LIBJOB_FAILED };
 
 /* the User-Agent MusicBrainz asks for: who we are and how to reach us */
-#define SL_LIBJOB_UA "GabagoolOS/1.1 ( https://github.com/BlueDreams666/gabagoolOS )"
+#define SL_LIBJOB_UA "GabagoolOS/1.1 ( https://github.com/SmallGaps/gabagoolOS )"
 #define SL_LIBJOB_LRCLIB_MS 1000u   /* LRCLIB: a request a second at most */
 #define SL_LIBJOB_MB_MS 1100u       /* MusicBrainz: one a second, and a little over */
 extern unsigned sl_libjob_lrclib_ms, sl_libjob_mb_ms;   /* the paces above (the tests may shorten them) */

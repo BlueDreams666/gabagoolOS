@@ -2,15 +2,15 @@
   <img src="assets/logo.jpg" width="320" alt="The gabagoolOS logo: the word gabagool in pixel letters with a small yellow os, over a halftone photo in pool blue, stamped Made by Spaghet + Slop.">
 </p>
 
-<a href="https://github.com/BlueDreams666/gabagoolOS/releases/latest">
+<a href="https://github.com/SmallGaps/gabagoolOS/releases/latest">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
   <img src="assets/hero-light.png" width="880" alt="gabagoolOS 1.2, Capicola. A neon sign reads: gabagool? ova haaaa! Your R1 just got made: fast, pretty new software for your HiBy R1. It runs from your SD card, and it's open source. Beside it, three R1s: the Songs list, Now Playing with Umbrella by Rihanna, and the album Hit Me Hard and Soft by Billie Eilish.">
 </picture>
 </a>
 
-**[Download 1.2.8](https://github.com/BlueDreams666/gabagoolOS/releases/latest)** &nbsp;·&nbsp;
-[Website](https://bluedreams666.github.io/gabagoolOS/) &nbsp;·&nbsp;
+**[Download 1.2.8](https://github.com/SmallGaps/gabagoolOS/releases/latest)** &nbsp;·&nbsp;
+[Website](https://smallgaps.github.io/gabagoolOS/) &nbsp;·&nbsp;
 [How to install](#no-funny-business) &nbsp;·&nbsp;
 [Questions](#you-got-questions) &nbsp;·&nbsp;
 [r/GabagoolOS](https://www.reddit.com/r/GabagoolOS/)
@@ -110,7 +110,7 @@ We test every screen so you don't run into anything weird.
 Three steps, about ten minutes. Back up your card first, just in case.
 
 1. **Download** `GabagoolOS-1.2.8-HiBy-R1.zip` and `GabagoolOS-1.2.8-boot-menu.upt`
-   from the [latest release](https://github.com/BlueDreams666/gabagoolOS/releases/latest).
+   from the [latest release](https://github.com/SmallGaps/gabagoolOS/releases/latest).
 2. **Copy them to your card.** Unzip the zip onto the card. Put the `.upt` file
    on the card too, and rename it `r1.upt`. The card must end up with a
    `.rockbox` folder at its top. Its name starts with a dot, so computers hide
@@ -205,7 +205,7 @@ your home screen and give it a tap. Ova haaaa!
 <summary><b>Something broke. Now what?</b></summary>
 <br>
 
-Sorry about that! [Tell us on GitHub](https://github.com/BlueDreams666/gabagoolOS/issues/new/choose),
+Sorry about that! [Tell us on GitHub](https://github.com/SmallGaps/gabagoolOS/issues/new/choose),
 and attach the log file from your card (`.rockbox/sloppy/sloppy.log`). It
 helps a lot.
 </details>

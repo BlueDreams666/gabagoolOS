@@ -28,7 +28,7 @@
 #define SL_POD_PROGRESS 40                /* episodes remembered part-heard */
 #define SL_POD_ART_BIG 219                /* the grid's squares (SL_ART_GRID) */
 #define SL_POD_ART_ROW 58                 /* rows (SL_ART_ROW) */
-#define SL_POD_UA "GabagoolOS/1.1 ( https://github.com/BlueDreams666/gabagoolOS )"
+#define SL_POD_UA "GabagoolOS/1.1 ( https://github.com/SmallGaps/gabagoolOS )"
 /* the folder the episodes go in, as Rockbox names it ("/Podcasts"; the tests' sandbox moves it) */
 extern char sl_pod_folder[64];
 

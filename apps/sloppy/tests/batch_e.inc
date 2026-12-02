@@ -681,7 +681,7 @@ static bool e_file_has(const char *p, const char *w) {
 }
 
 static void e_libjob_tests(void) {
-    assert(!strcmp(SL_LIBJOB_UA, "GabagoolOS/1.1 ( https://github.com/BlueDreams666/gabagoolOS )"));
+    assert(!strcmp(SL_LIBJOB_UA, "GabagoolOS/1.1 ( https://github.com/SmallGaps/gabagoolOS )"));
     char b[512];
     assert(sl_libjob_lrc_path("/Music/a.b/song.flac", b, sizeof b, ".lrc") && !strcmp(b, "/Music/a.b/song.lrc"));
     assert(sl_libjob_lrc_path("/Music/a.b/noext", b, sizeof b, ".lrc") && !strcmp(b, "/Music/a.b/noext.lrc"));
