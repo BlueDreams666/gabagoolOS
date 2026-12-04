@@ -112,7 +112,7 @@ DIR *sim_opendir(const char *path) {
     if (fake_card(path)) { if (!fake_is_dir(path)) return NULL; strlcpy(fake_dir_listed,path,sizeof fake_dir_listed); fake_dir_index=0; fake_opendirs++; fake_dirs_open++; return (DIR *)2; }
     fake_dirs_open++;
     fake_huge=strstr(path,"Huge")!=NULL;
-    if (strstr(path,"spotify")||strstr(path,"sp/Playlists")||strstr(path,"AutoEq")||strstr(path,"Impulse responses")||!strcmp(path,"/peq")) strlcpy(fake_dir_listed,path,sizeof fake_dir_listed);
+    if (strstr(path,"spotify")||strstr(path,"sp/Playlists")||strstr(path,"playlist_data")||strstr(path,"AutoEq")||strstr(path,"Impulse responses")||!strcmp(path,"/peq")) strlcpy(fake_dir_listed,path,sizeof fake_dir_listed);
     fake_playlists=strstr(path,"Playlists")!=NULL; fake_many=strstr(path,"Lots")!=NULL; fake_dir_index=0; return (DIR *)1; }
 struct sim_dirent *sim_readdir(DIR *dir) {
     (void)dir;
@@ -662,7 +662,8 @@ bool tagcache_get_next(struct tagcache_search *t, char *buf, long size) {
 }
 void tagcache_search_finish(struct tagcache_search *t) { t->valid=false; }
 void yield(void) {}
-int battery_level(void) { return 83; }
+static int test_level = 83;
+int battery_level(void) { return test_level; }
 static int test_battery_minutes = 600;   /* the estimate the sleep timer checks against */
 int battery_time(void) { return test_battery_minutes; }
 int battery_voltage(void) { return 4012; }
@@ -1142,6 +1143,10 @@ static void fixture(void) {
 /* a fake touchscreen behind the real touch_read, so gestures run end to end */
 static int t_x, t_y; static bool t_down;
 void reset_poweroff_timer(void) {}
+static long test_poweroff_idle;
+long poweroff_idle_ticks(void) { return test_poweroff_idle; }
+bool get_sleep_timer_active(void) { return false; }
+bool usb_inserted(void) { return false; }
 int button_status_wdata(int *p) { *p = (t_x << 16) | t_y; return t_down ? BUTTON_TOUCHSCREEN : 0; }
 /* the driver's trail (button-devinput.c): every sample in order */
 static int t_trail_pos[64]; static bool t_trail_dn[64]; static unsigned t_trail_n;
@@ -4951,6 +4956,21 @@ int main(void) {
     assert(sloppy_shutdown_screen(1));assert(!strcmp(lv_label_get_text(bye_note),"Battery low"));
     shot_now("shutdown-battery.ppm");
     bye_cancel();assert(lv_obj_has_flag(bye,LV_OBJ_FLAG_HIDDEN));
+    /* battery empty: at 0 % ten seconds' warning, a charger stops it, then off with "Battery empty" */
+    {
+        int was=poweroffs;bool ch_was=test_charging;test_charging=false;   /* a timer pass inside reads the charger too */
+        test_level=1;sl_battery_empty(1,false);assert(!bat_empty_ms);
+        test_level=0;sl_battery_empty(0,false);assert(bat_empty_ms);assert(!lv_obj_has_flag(bye,LV_OBJ_FLAG_HIDDEN));
+        assert(strstr(lv_label_get_text(bye_note),"Battery empty\nTurning off in 10 s")||strstr(lv_label_get_text(bye_note),"in 9 s"));   /* 9 on a slow run */assert(sfx_last==SFX_SYS_BATT_LOW);
+        bat_empty_ms=sl_ms()+1;sl_battery_empty(0,false);assert(bat_empty_ms&&poweroffs==was);   /* a start a ms ahead is not 49 days ago */
+        test_charging=true;sl_battery_empty(0,true);assert(!bat_empty_ms);assert(lv_obj_has_flag(bye,LV_OBJ_FLAG_HIDDEN));
+        test_charging=false;sl_battery_empty(0,false);bat_empty_ms=sl_ms()-4000;sl_battery_empty(0,false);
+        assert(strstr(lv_label_get_text(bye_note),"in 6 s")||strstr(lv_label_get_text(bye_note),"in 5 s"));assert(poweroffs==was);
+        frame(600);shot_now("battery-empty.ppm");
+        assert(sloppy_shutdown_screen(1));assert(!strcmp(lv_label_get_text(bye_note),"Battery empty"));
+        bat_empty_ms=sl_ms()-10000;sl_battery_empty(0,false);assert(poweroffs==was+1);
+        test_level=83;sl_battery_empty(83,false);bye_cancel();assert(!bat_empty_ms);test_charging=ch_was;
+    }
     sl_power_running=false;assert(!sloppy_shutdown_screen(0));   /* classic UI draws its own */
     sfx_play(SFX_LOSE);assert(sfx_last==SFX_LOSE);
     coin_page();frame(100);SFX_RESET();
@@ -13340,7 +13360,7 @@ int sim_open(const char *p,int flags,...) {
         for (int k=0;k<8;k++) if (!fake_fds[k].open) { fake_fds[k].open=true; fake_fds[k].file=f; fake_fds[k].pos=0; fake_fds[k].append=(flags&O_APPEND)!=0; return 100+k; }
         return -1;
     }
-    if (!strstr(p,"sloppy/") && !strstr(p,"Playlists/") && !strstr(p,".lrc") && !strstr(p,".LRC") && !strstr(p,"AutoEq/") && !strstr(p,"Impulse responses/") && strncmp(p,"/peq/",5) && !strstr(p,".flac")
+    if (!strstr(p,"sloppy/") && !strstr(p,"Playlists/") && !strstr(p,"playlist_data/") && !strstr(p,".lrc") && !strstr(p,".LRC") && !strstr(p,"AutoEq/") && !strstr(p,"Impulse responses/") && strncmp(p,"/peq/",5) && !strstr(p,".flac")
         && !strstr(p,".bmark")) return -1;   /* a book's bookmarks */
     int f=fake_find(p);
     if (flags & (O_WRONLY|O_RDWR)) {

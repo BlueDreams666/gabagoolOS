@@ -30,8 +30,21 @@ extern unsigned char audiobufend[];
 #endif
 
 #else /* PLATFORM_HOSTED */
+#if defined(HIBY_R1) && !defined(SIMULATOR)
+/* GabagoolOS: mapped at start, not in .bss. Linux 4.4 weighs a program's
+ * whole .bss as one request against free memory while loading it, and a
+ * refusal then kills it before main: a lit black screen and no log. With
+ * the 13 MB copy in /tmp the R1 had under 1 MB to spare for the 29 MB
+ * .bss, and 1.3 went past it. Asked for on its own, 11 MB is far from
+ * that line, and the .bss left is 18 MB. */
+#include <sys/mman.h>
+#define AUDIOBUFFER_SIZE ((MEMORYSIZE-1)*1024*1024)
+static unsigned char *audiobuffer;
+unsigned char *audiobufend;
+#else
 static unsigned char audiobuffer[(MEMORYSIZE-1)*1024*1024];
 unsigned char *audiobufend = audiobuffer + sizeof(audiobuffer);
+#endif
 #endif
 
 #ifdef BUFLIB_DEBUG_PRINT
@@ -41,6 +54,14 @@ static int test_alloc;
 
 void core_allocator_init(void)
 {
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED) && defined(HIBY_R1) && !defined(SIMULATOR)
+    void *map = mmap(NULL, AUDIOBUFFER_SIZE, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (map == MAP_FAILED)
+        panicf("No memory for the audio buffer");
+    audiobuffer = map;               /* zeroed, as .bss was */
+    audiobufend = audiobuffer + AUDIOBUFFER_SIZE;
+#endif
     unsigned char *start = ALIGN_UP(audiobuffer, sizeof(intptr_t));
 
 #if defined(IPOD_VIDEO) && !defined(BOOTLOADER) && !defined(SIMULATOR)

@@ -147,7 +147,16 @@ void sl_share_clean_path(char *out, size_t n, const char *rel)
         if (!len) break;
         char part[128];
         size_t k = 0;
-        for (size_t i = 0; i < len && k + 1 < sizeof part; i++)
+        /* a name too long for the card loses the end of its stem, never its
+         * extension: the type checked is the type written (audit, 3 Dec) */
+        size_t ext = 0;
+        if (len >= sizeof part)
+        {
+            size_t i = len;
+            while (i > 1 && rel[i - 1] != '.' && len - i < 16) i--;
+            if (i > 1 && rel[i - 1] == '.' && len - i + 1 < 16) ext = len - i + 1;   /* ".flac" */
+        }
+        for (size_t i = 0; i < len - ext && k + 1 + ext < sizeof part; i++)
         {
             unsigned char c = (unsigned char)rel[i];
             part[k++] = c < 0x20 || c == 0x7f || strchr("<>:\"|?*", c) ? '_' : (char)c;
@@ -162,6 +171,11 @@ void sl_share_clean_path(char *out, size_t n, const char *rel)
             if (k - (lead_at - 1) < want) k = lead_at - 1;
         }
         while (k && (part[k - 1] == ' ' || part[k - 1] == '.')) k--;   /* FAT drops these */
+        for (size_t i = len - ext; ext && i < len; i++)
+        {
+            unsigned char c = (unsigned char)rel[i];
+            part[k++] = c < 0x20 || c == 0x7f || strchr("<>:\"|?*", c) ? '_' : (char)c;
+        }
         part[k] = '\0';
         size_t lead = 0;
         while (part[lead] == ' ') lead++;
@@ -435,7 +449,9 @@ static bool js_str(struct sh_js *j, char *out, size_t cap)
                 unsigned cp = 0;
                 for (int i = 0; i < 4; i++) { if (!isxdigit((unsigned char)j->p[i])) return false; cp = cp * 16 + (unsigned)(isdigit((unsigned char)j->p[i]) ? j->p[i] - '0' : (tolower((unsigned char)j->p[i]) - 'a' + 10)); }
                 j->p += 4;
-                if (cp >= 0xd800 && cp < 0xdc00 && j->p[0] == '\\' && j->p[1] == 'u')
+                if (cp >= 0xd800 && cp < 0xdc00 && j->p[0] == '\\' && j->p[1] == 'u' &&   /* four digits, each checked: never past the end */
+                    isxdigit((unsigned char)j->p[2]) && isxdigit((unsigned char)j->p[3]) &&
+                    isxdigit((unsigned char)j->p[4]) && isxdigit((unsigned char)j->p[5]))
                 {
                     unsigned lo = (unsigned)strtoul((char[5]){ j->p[2], j->p[3], j->p[4], j->p[5], 0 }, NULL, 16);
                     if (lo >= 0xdc00 && lo < 0xe000) { cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00); j->p += 6; }
@@ -655,7 +671,9 @@ static void sh_web(struct sh_conn *c)
             if (sh_begin_locked(SL_RX_WEB, "", c->ip)) { sh_st.files = 1; sh_st.total = size; sh_st.seq++; }
             else code = 409;
         }
-        if (code == 200 && !sh_any && !sl_share_is_music(rel)) { code = 415; sh_st.refused++; }
+        char made[400];                  /* the name sh_create will use, not the one asked for */
+        sl_share_clean_path(made, sizeof made, rel);
+        if (code == 200 && (!made[0] || (!sh_any && !sl_share_is_music(made)))) { code = 415; sh_st.refused++; }
         unsigned gen = ss.gen;
         pthread_mutex_unlock(&sh_lock);
         if (code == 200) code = sh_receive(c, rel, size, NULL, gen);
@@ -698,7 +716,9 @@ static bool ls_files_key(struct sh_js *j, const char *key, void *ud)
     snprintf(o.id, sizeof o.id, "%s", key);
     if (!js_object(j, ls_file_key, &o)) return false;
     p->offered++;
-    if (!o.name[0] || (!sh_any && !sl_share_is_music(o.name)) || p->n >= SH_FILES) { p->refused++; return true; }
+    char made[400];                      /* the name sh_create will use */
+    sl_share_clean_path(made, sizeof made, o.name);
+    if (!made[0] || (!sh_any && !sl_share_is_music(made)) || p->n >= SH_FILES) { p->refused++; return true; }
     struct sh_file *f = &p->f[p->n++];
     memset(f, 0, sizeof *f);
     snprintf(f->id, sizeof f->id, "%s", o.id);
@@ -706,7 +726,7 @@ static bool ls_files_key(struct sh_js *j, const char *key, void *ud)
     snprintf(f->sha, sizeof f->sha, "%s", strlen(o.sha) == 64 ? o.sha : "");
     f->size = o.size;
     p->total += o.size;
-    p->songs += sh_is_song(o.name);
+    p->songs += sh_is_song(made);
     return true;
 }
 static bool ls_info_key(struct sh_js *j, const char *key, void *ud)

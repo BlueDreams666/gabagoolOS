@@ -32,7 +32,7 @@
 #define SL_SUB_ART_BIG   219              /* the grid's squares (SL_ART_GRID) */
 #define SL_SUB_ART_ROW   58               /* rows (SL_ART_ROW) */
 #define SL_SUB_AHEAD     3                /* songs fetched ahead of the one playing */
-#define SL_SUB_UA "GabagoolOS/1.1 ( https://github.com/SmallGaps/gabagoolOS )"
+#define SL_SUB_UA "GabagoolOS/1.1 ( https://github.com/BlueDreams666/gabagoolOS )"
 #define SL_SUB_API "1.16.1"
 /* the songs' folder, as Rockbox names it ("/Subsonic"; the tests' sandbox moves it) */
 extern char sl_sub_folder[64];

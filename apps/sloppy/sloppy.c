@@ -8783,9 +8783,11 @@ bool sloppy_boot_changed(void)
     boot_changed = true;
     return true;
 }
+static uint32_t bat_empty_ms;           /* the battery-empty countdown's start; 0 none */
 bool sloppy_shutdown_screen(int why)
 {
     if (!sl_power_running) return false;    /* classic Rockbox owns the screen */
+    if (why == 1 && bat_empty_ms) why = 2;   /* the countdown said empty: no change of words at the end */
     bye_light();
     bye_show(why, false);
     lcd_set_viewport(NULL);
@@ -9338,8 +9340,81 @@ static int bl_extra(char *b, int n)
     int wifi = !global_settings.sloppy_wifi ? 0 : wf_resting ? 1 : wf_st.connected ? 3 : 2;
     int bt = !sl_bt_state.enabled ? 0 : !sl_bt_state.connected ? 1 : sl_bt_streaming() ? 3 : 2;
     long khz = devhud_read_long("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
-    return snprintf(b, n, ",%lu,%ld,%ld,%d,%d,%d,%d,%ld\n", (unsigned long)loops, cpu_ms, wakes, wifi, bt,
-                    global_settings.brightness, lcd_active(), khz > 0 ? khz / 1000 : 0);
+    long gauge = devhud_read_long("/sys/class/power_supply/battery/capacity");   /* the kernel's own percent */
+    long ua = devhud_read_long("/sys/class/power_supply/axp_battery/current_now");   /* the charger chip's, in uA */
+    return snprintf(b, n, ",%lu,%ld,%ld,%d,%d,%d,%d,%ld,%ld,%ld\n", (unsigned long)loops, cpu_ms, wakes, wifi, bt,
+                    global_settings.brightness, lcd_active(), khz > 0 ? khz / 1000 : 0, gauge, ua / 1000);
+}
+
+/* Auto power off should have had the player off by now and has not: say
+ * once what could be holding it (three nights in a month of one R1's
+ * battery log, the cause not known). At twice its time, with no cable in
+ * and nothing streaming to it, the player turns off anyway: a player left
+ * dark and silent must not run flat by morning. */
+static void sl_poweroff_late(void)
+{
+    static uint32_t told_for;            /* the dark stretch already spoken of */
+    if (!wallpaper_screen_dark || is_playing() || global_settings.poweroff <= 0) return;
+    uint32_t dark = sl_ms() - sl_power_dark_ms, limit = (uint32_t)global_settings.poweroff * 60000u;
+    if (dark < limit + 120000u) return;
+#if CONFIG_CHARGING
+    int charger = charger_inserted();
+#else
+    int charger = 0;
+#endif
+    bool held = charger || usb_inserted() || sl_btrx_active || ap_active || st_active;   /* a cable, or music from elsewhere */
+    if (told_for != (sl_power_dark_ms | 1))
+    {
+        told_for = sl_power_dark_ms | 1;
+        sl_log("auto power off is late: set to %d min, dark and silent %u min, its timer last put back %ld s ago; "
+               "audio %d, charger %d, usb %d, bluetooth receive %d, airplay %d, radio %d, sleep timer %d",
+               global_settings.poweroff, dark / 60000u, poweroff_idle_ticks() / HZ, audio_status(), charger,
+               usb_inserted(), sl_btrx_active, ap_active, st_active, get_sleep_timer_active());
+    }
+    if (held || dark < 2 * limit) return;
+    sl_log("auto power off: turning off anyway, dark and silent %u min, twice the %d min set", dark / 60000u,
+           global_settings.poweroff);
+    sl_power_dark_ms = sl_ms();          /* once: a refused power off is not asked for every second */
+    sl_poweroff();
+}
+
+/* The battery is empty (0 %: about eight minutes left dark and idle, on
+ * the R1's own run-downs): say so for ten seconds and turn off cleanly,
+ * before the power just goes. A charger stops it. Rockbox's own cut at
+ * 3400 mV stays behind this. */
+#define BAT_EMPTY_S 10
+static void sl_battery_empty(int level, bool charging)
+{
+    if (charging || level != 0 || battery_voltage() < 3000)   /* < 3 V: not read yet */
+    {
+        if (bat_empty_ms) { bat_empty_ms = 0; bye_cancel(); sl_log("battery empty: a charger came, not turning off"); }
+        return;
+    }
+    if (!bat_empty_ms)
+    {
+        bat_empty_ms = sl_ms() | 1;
+        sl_log("battery empty: %d mV, turning off in %d s", battery_voltage(), BAT_EMPTY_S);
+        bye_light();
+        bye_show(2, true);
+        lv_obj_set_style_text_align(bye_note, LV_TEXT_ALIGN_CENTER, 0);
+        sfx_play(SFX_SYS_BATT_LOW);
+    }
+    int32_t gone = (int32_t)(sl_ms() - bat_empty_ms);   /* signed: the start's | 1 can be a ms ahead */
+    int left = BAT_EMPTY_S - (gone > 0 ? gone / 1000 : 0);
+    if (left > 0)
+    {
+        char b[96];
+        snprintf(b, sizeof b, "%s\n%s", sl_tr("Battery empty"), sl_tr("Turning off in %d s"));
+        lv_label_set_text_fmt(bye_note, b, left);
+        return;
+    }
+    radio_flush();
+    hist_flush();
+    notes_flush();
+    clicker_flush();
+    rd_flush();
+    sys_poweroff();                      /* its goodbye says "Battery empty" (sloppy_shutdown_screen) */
+    bat_empty_ms = 0;                    /* not off (the database was busy): count again */
 }
 
 static void periodic(lv_timer_t *t)
@@ -9350,13 +9425,16 @@ static void periodic(lv_timer_t *t)
     bl_tick();
     sl_kernel_misuse_note();       /* dark too: a screen-off freeze is where it was seen */
     sl_torture_poll();                   /* a run asked for on the card (sloppy_torture.inc) */
+    sl_poweroff_late();
 #if defined(HIBY_R1) && !defined(SIMULATOR)
     usb_trace_flush();                   /* a plug that did not become USB mode, say: onto the card */
 #endif
 #if CONFIG_CHARGING
     power_sounds(battery_level(), charger_inserted());
+    sl_battery_empty(battery_level(), charger_inserted());
 #else
     power_sounds(battery_level(), false);
+    sl_battery_empty(battery_level(), false);
 #endif
     if (!wallpaper_screen_dark)
     {

@@ -1049,7 +1049,7 @@ static int sj_call(const struct sj_srv *s, const char *method, const char *param
     struct sj_mem_sink *m = calloc(1, sizeof *m);
     if (!m) return SL_SUB_E_NOMEM;
     m->b.l = l;
-    int status = sl_net_http_stream(url, SL_SUB_UA, 20000, sj_json_sink, m, &sj.stop_job);
+    int status = sl_net_http_stream_checked(url, SL_SUB_UA, 20000, sj_json_sink, m, &sj.stop_job);
     memset(url, 0, sizeof url);
     if (m->j.in_lit) sj_lit_end(&m->j, &m->b);
     int err;
@@ -1107,9 +1107,10 @@ static void sj_signin(struct sj_job *j)
             else t.pub.api_key = false;
         }
     }
-    if (err == SL_SUB_E_TOKEN && !strncasecmp(t.pub.url, "https://", 8))
+    if (err == SL_SUB_E_TOKEN && !strncasecmp(t.pub.url, "https://", 8) && sl_net_tls_checked())
     {
-        /* no tokens (an LDAP account): the old way, the password itself, only ever over HTTPS */
+        /* no tokens (an LDAP account): the old way, the password itself, only ever over HTTPS that
+         * checks who the server is: otherwise anyone in the way could answer "no tokens" to get it */
         t.pub.plain = true;
         if (sj_call(&t, "ping", NULL, false, NULL, &b) == SL_SUB_OK) err = SL_SUB_OK;
         else t.pub.plain = false;
@@ -1414,7 +1415,7 @@ static void sj_art(const char *cover)
     if (!ok) return;
     struct pj_mem m = { malloc(SJ_ART_CAP), 0, SJ_ART_CAP };
     if (!m.b) return;
-    int status = sl_net_http_stream(url, SL_SUB_UA, 20000, pj_mem_sink, &m, &sj.stop_job);
+    int status = sl_net_http_stream_checked(url, SL_SUB_UA, 20000, pj_mem_sink, &m, &sj.stop_job);
     memset(url, 0, sizeof url);
     int w = 0, h = 0;
     unsigned char *rgb = status == 200 && m.n ? sl_art_rgb_load(m.b, (int)m.n, &w, &h) : NULL;

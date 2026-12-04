@@ -390,6 +390,7 @@ static void dl_poll(void)
                 }
                 break;
             case SL_DLNA_VOLUME:
+                if (!dl_is_current()) break;   /* a phone sets the volume of its own cast only (audit, 3 Dec) */
                 global_status.volume = vol_from_pct((int)c.value);
                 setvol();
                 statusbar_update();

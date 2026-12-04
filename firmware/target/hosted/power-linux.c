@@ -141,6 +141,13 @@ int _battery_level(void)
     sysfs_get_int(BATTERY_LEVEL_PATH, &level);
 
     result = (level * BATTERY_LEVEL_SCALE_MUL) / BATTERY_LEVEL_SCALE_DIV;
+#ifdef HIBY_R1
+    {
+        extern int r1_battery_level(int gauge, int millivolts, bool charging);
+        result = r1_battery_level(result, _battery_voltage(),
+                                  power_input_status() != POWER_INPUT_NONE);
+    }
+#endif
     return result;
 }
 #endif

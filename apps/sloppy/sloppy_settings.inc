@@ -2754,6 +2754,9 @@ static void time_power_page(void)
     if (usb == 1 && global_settings.usb_audio == 2) usb = 3;
 #endif
     opt_chips(c, usb_names, usb_count, usb, tp_usb);
+    /* Debugging is HiBy's adbd, which lets any computer in as root with no
+     * question asked (audit, 3 Dec): said where it is chosen */
+    opt_note(body, "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.");
 #endif
 
     page_push(p);

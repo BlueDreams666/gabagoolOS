@@ -1166,6 +1166,7 @@ static bool dl_fetch(const char *url, const char *base, char *file, size_t filen
     for (int hop = 0; hop < 4; hop++)
     {
         if (strncasecmp(cur, "http://", 7)) return false;   /* https needs TLS; phones on a LAN use http */
+        for (const char *q = cur; *q; q++) if ((unsigned char)*q <= 0x20 || *q == 0x7f) return false;   /* no second line in our request */
         char host[256], port[8] = "80";
         const char *h = cur + 7, *slash = strchr(h, '/');
         size_t hl = slash ? (size_t)(slash - h) : strlen(h);
@@ -1178,6 +1179,12 @@ static bool dl_fetch(const char *url, const char *base, char *file, size_t filen
         memset(&hints, 0, sizeof hints);
         hints.ai_socktype = SOCK_STREAM;
         if (getaddrinfo(host, port, &hints, &ai)) return false;
+        /* a cast comes from a phone or server on the network, never from the
+         * player itself: its own services are not for a stranger to reach
+         * through us (audit, 3 Dec) */
+        bool self = ai->ai_family == AF_INET ? (ntohl(((struct sockaddr_in *)ai->ai_addr)->sin_addr.s_addr) >> 24) == 127
+                  : ai->ai_family == AF_INET6 && IN6_IS_ADDR_LOOPBACK(&((struct sockaddr_in6 *)ai->ai_addr)->sin6_addr);
+        if (self) { freeaddrinfo(ai); return false; }
         int s = socket(ai->ai_family, SOCK_STREAM, 0);
         struct timeval tv = { 15, 0 };
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -1556,6 +1563,27 @@ static void http_send(int c, const char *status, const char *ctype, const char *
     if (len) send(c, body, len, 0);
 }
 
+/* Control points (phone apps, other players) name us by our address and
+ * send no Origin. A web page does: through a name that is really ours
+ * (DNS rebinding) or from another site, it must not drive the player. */
+static bool dl_trusted(const char *req, const char *body)
+{
+    for (const char *l = strstr(req, "\r\n"); l && l + 2 < body; l = strstr(l + 2, "\r\n"))
+    {
+        const char *v = l + 2;
+        if (!strncasecmp(v, "Origin:", 7)) return false;
+        if (!strncasecmp(v, "Host:", 5))
+        {
+            v += 5;
+            while (*v == ' ') v++;
+            size_t hl = strcspn(v, ":\r");
+            bool ip = hl > 0;
+            for (size_t i = 0; i < hl; i++) if (!isdigit((unsigned char)v[i]) && v[i] != '.') ip = false;
+            if (!ip && v[0] != '[' && !(hl == 9 && !strncasecmp(v, "localhost", 9))) return false;
+        }
+    }
+    return true;
+}
 static void http_client(int c)
 {
     static char req[32768], out[24576], args[8192];
@@ -1564,7 +1592,10 @@ static void http_client(int c)
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     char *body = NULL;
     size_t want = 0;
-    while (n < sizeof req - 1)
+    /* the whole request within 5 s: one slow sender held this thread, and
+     * with it discovery and turning DLNA off, for as long as it liked */
+    uint32_t until = net_ms() + 5000;
+    while (n < sizeof req - 1 && dl_run && (int32_t)(until - net_ms()) > 0)
     {
         ssize_t r = recv(c, req + n, sizeof req - 1 - n, 0);
         if (r <= 0) break;
@@ -1581,6 +1612,7 @@ static void http_client(int c)
     if (!body) return;
     char method[16], path[256];
     if (sscanf(req, "%15s %255s", method, path) != 2) return;
+    if (!dl_trusted(req, body)) { http_send(c, "403 Forbidden", "text/plain", "", 0, NULL); return; }
     if (!strcmp(method, "GET") || !strcmp(method, "HEAD"))
     {
         size_t len;
@@ -1852,10 +1884,17 @@ static int rd_open(const char *url)
 }
 #ifndef NET_DEMO
 #include <dlfcn.h>
-/* HTTPS for the radio through the OpenSSL the R1's own system carries
+/* HTTPS through the OpenSSL the R1's own system carries
  * (/usr/lib/libssl.so.1.1), loaded when first wanted: no build-time
- * dependency, and wget only when it is missing. Like wget's own TLS, the
- * server's certificate is not checked (the system has no CA bundle). */
+ * dependency, and wget only when it is missing. The system has no CA
+ * bundle, so ours comes on the card (.rockbox/certs/ca.pem). A request
+ * that carries a password or token (nr_http_req) goes ahead only when the
+ * server proves who it is: a certificate from that bundle for its name, or,
+ * for a server on the home network (often self-signed), the same
+ * certificate it showed the first time (.rockbox/sloppy/tls-pins). The
+ * radio streams carry no secrets and still take any certificate. Audit,
+ * 3 Dec: before this, anyone on a shared Wi-Fi could pose as the owner's
+ * music server and read the password. */
 static struct {
     bool tried, ok;
     void *(*method)(void);
@@ -1869,6 +1908,14 @@ static struct {
     void (*ssl_free)(void *);
     int (*get_error)(const void *, int);   /* optional: a read that timed out, not failed */
     void *ctx;
+    /* checking who the server is (all needed for any check at all) */
+    int (*set1_host)(void *, const char *);
+    long (*verify_result)(const void *);
+    void *(*peer_cert)(const void *);
+    int (*i2d)(void *, unsigned char **);
+    void (*x509_free)(void *);
+    unsigned char *(*sha256)(const unsigned char *, size_t, unsigned char *);
+    bool checks, ca;                     /* the functions are there; the bundle is loaded */
 } tls;
 static pthread_mutex_t tls_lock = PTHREAD_MUTEX_INITIALIZER;   /* the radio and the Audiobookshelf worker both load it */
 static bool tls_load_locked(void);
@@ -1899,8 +1946,80 @@ static bool tls_load_locked(void)
     *(void **)&tls.get_error = dlsym(s, "SSL_get_error");
     tls.ok = tls.method && tls.ctx_new && tls.ssl_new && tls.set_fd && tls.ctrl && tls.connect && tls.read &&
              tls.write && tls.ssl_free && (tls.ctx = tls.ctx_new(tls.method()));
-    sl_log("radio: %s", tls.ok ? "HTTPS through the system's OpenSSL" : "OpenSSL incomplete: HTTPS goes through wget");
+    *(void **)&tls.set1_host = dlsym(s, "SSL_set1_host");
+    *(void **)&tls.verify_result = dlsym(s, "SSL_get_verify_result");
+    *(void **)&tls.peer_cert = dlsym(s, "SSL_get_peer_certificate");
+    *(void **)&tls.i2d = dlsym(c, "i2d_X509");
+    *(void **)&tls.x509_free = dlsym(c, "X509_free");
+    *(void **)&tls.sha256 = dlsym(c, "SHA256");
+    int (*load_ca)(void *, const char *, const char *) = (int (*)(void *, const char *, const char *))dlsym(s, "SSL_CTX_load_verify_locations");
+    void *(*get0_param)(void *) = (void *(*)(void *))dlsym(s, "SSL_CTX_get0_param");
+    int (*set_flags)(void *, unsigned long) = (int (*)(void *, unsigned long))dlsym(c, "X509_VERIFY_PARAM_set_flags");
+    tls.checks = tls.ok && tls.set1_host && tls.verify_result && tls.peer_cert && tls.i2d && tls.x509_free && tls.sha256;
+    if (tls.checks && load_ca)
+    {
+        char ca[256];
+        snprintf(ca, sizeof ca, "%s/.rockbox/certs/ca.pem", net_root());
+        tls.ca = load_ca(tls.ctx, ca, NULL) == 1;
+        /* the player's clock can be years off until it hears the time: dates
+         * are not what proves a server here (X509_V_FLAG_NO_CHECK_TIME) */
+        if (tls.ca && get0_param && set_flags) set_flags(get0_param(tls.ctx), 0x200000);
+    }
+    sl_log("tls: %s; servers %s", tls.ok ? "HTTPS through the system's OpenSSL" : "OpenSSL incomplete: HTTPS goes through wget",
+           !tls.checks ? "cannot be checked" : tls.ca ? "checked against the card's bundle" : "on the home network only (no .rockbox/certs/ca.pem)");
     return tls.ok;
+}
+/* A name or address on the home network: there a server may well use a
+ * certificate it made itself, so it is held to the first one it showed. */
+static bool tls_home(const char *host)
+{
+    unsigned a, b, c2, d;
+    if (sscanf(host, "%u.%u.%u.%u", &a, &b, &c2, &d) == 4)
+        return a == 10 || a == 127 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168) ||
+               (a == 169 && b == 254) || (a == 100 && b >= 64 && b < 128);
+    if (host[0] == '[') return !strncasecmp(host, "[fd", 3) || !strncasecmp(host, "[fc", 3) || !strncasecmp(host, "[fe80", 5) || !strcmp(host, "[::1]");
+    size_t n = strlen(host);
+    static const char *const ends[] = { ".local", ".lan", ".home", ".internal", ".home.arpa" };
+    for (unsigned i = 0; i < sizeof ends / sizeof *ends; i++)
+    {
+        size_t e = strlen(ends[i]);
+        if (n > e && !strcasecmp(host + n - e, ends[i])) return true;
+    }
+    return !strchr(host, '.');           /* a bare name: the router's own naming */
+}
+/* After the handshake: may a secret go to this server? (under no lock:
+ * the pins file is read and appended whole each time, rarely) */
+static pthread_mutex_t tls_pin_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool tls_peer_ok(void *ssl, const char *host)
+{
+    if (!tls.checks) return false;
+    if (tls.ca && tls.verify_result(ssl) == 0) return true;   /* X509_V_OK: a known authority vouches for this name */
+    if (!tls_home(host)) return false;
+    void *x = tls.peer_cert(ssl);
+    if (!x) return false;
+    unsigned char der[8192], *q = der, md[32];
+    int dn = tls.i2d(x, NULL);
+    bool fit = dn > 0 && dn <= (int)sizeof der && tls.i2d(x, &q) == dn;
+    tls.x509_free(x);
+    if (!fit) return false;
+    tls.sha256(der, (size_t)dn, md);
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", md[i]);
+    char path[256], line[320];
+    snprintf(path, sizeof path, "%s/.rockbox/sloppy/tls-pins", net_root());
+    pthread_mutex_lock(&tls_pin_lock);
+    bool known = false, same = false;
+    FILE *f = fopen(path, "r");
+    while (f && fgets(line, sizeof line, f))
+    {
+        char h[256], p[80];
+        if (sscanf(line, "%255s %79s", h, p) == 2 && !strcasecmp(h, host)) { known = true; same = !strcmp(p, hex); break; }
+    }
+    if (f) fclose(f);
+    if (!known && (f = fopen(path, "a"))) { fprintf(f, "%s %s\n", host, hex); fclose(f); same = true; }
+    pthread_mutex_unlock(&tls_pin_lock);
+    if (!same) sl_log("tls: %s showed a different certificate than before: refused", host);
+    return same;
 }
 static void *rd_ssl;                     /* the stream's TLS, when it has one */
 static volatile int rd_sock = -1;        /* the socket being opened, so a stop can cut it short */
@@ -2574,27 +2693,32 @@ static void rd_flac(size_t have0)
     bool info = false;
     /* the metadata: STREAMINFO is the first block */
     size_t at = 4;
-    for (bool last = false; !last && rd_run; )
+    for (bool last = false; !last; )
     {
-        while (have < at + 4 && rd_run) if (!rd_more(buf, &have, RD_BIG)) goto end;
+        /* a header near the end of the buffer: what is left moves to the
+         * front first, so the wait below can always make progress (audit,
+         * 3 Dec: a stream could spin here, then read past the buffer) */
+        if (at + 4 + 34 > RD_BIG) { memmove(buf, buf + at, have - at); have -= at; at = 0; }
+        while (have < at + 4) if (!rd_run || !rd_more(buf, &have, RD_BIG)) goto end;
         last = buf[at] & 0x80;
         size_t len = (size_t)buf[at + 1] << 16 | (size_t)buf[at + 2] << 8 | buf[at + 3];
         if ((buf[at] & 0x7f) == 0)
         {
-            while (have < at + 4 + 34 && rd_run) if (!rd_more(buf, &have, RD_BIG)) goto end;
+            while (have < at + 4 + 34) if (!rd_run || !rd_more(buf, &have, RD_BIG)) goto end;
             if (!rd_flac_info(buf + at + 4)) goto end;
             info = true;
         }
         at += 4 + len;
         /* a picture or tags bigger than the buffer go by, a piece at a time */
-        while (at > have && rd_run)
+        while (at > have)
         {
+            if (!rd_run) goto end;
             at -= have;
             have = 0;
             if (!rd_more(buf, &have, RD_BIG)) goto end;
         }
     }
-    if (!info) { snprintf(rd_why, sizeof rd_why, "FLAC without its stream info"); goto end; }
+    if (!info || at > have) { snprintf(rd_why, sizeof rd_why, "FLAC without its stream info"); goto end; }
     memmove(buf, buf + at, have - at);
     have -= at;
     while (rd_run)
@@ -3299,6 +3423,27 @@ static char rm_pcode[8];                     /* the code on screen; "" none */
 static uint32_t rm_pcode_until, rm_plock_until;
 static unsigned rm_pcode_serial;
 static int rm_pfails;
+/* The code belongs to the phone that asked for it: only that address may
+ * type it, and only its wrong guesses count, so another machine on the
+ * Wi-Fi can neither spend the owner's tries nor lock the owner out
+ * (audit, 3 Dec). A code dismissed on the player keeps that address from
+ * asking again until the remote is restarted or Forget. */
+#define RM_REFUSED 8
+static char rm_pcode_ip[64], rm_plock_ip[64], rm_refused[RM_REFUSED][64];
+static int rm_nrefused;
+static void rm_peer(int fd, char *ip, size_t n)
+{
+    struct sockaddr_storage a;
+    socklen_t al = sizeof a;
+    ip[0] = '\0';
+    if (!getpeername(fd, (struct sockaddr *)&a, &al))
+        getnameinfo((struct sockaddr *)&a, al, ip, (socklen_t)n, NULL, 0, NI_NUMERICHOST);
+}
+static bool rm_is_refused(const char *ip)
+{
+    for (int i = 0; i < rm_nrefused; i++) if (!strcmp(rm_refused[i], ip)) return true;
+    return false;
+}
 static void rm_random(unsigned char *b, size_t n)
 {
     int f = open("/dev/urandom", O_RDONLY);
@@ -3361,30 +3506,42 @@ static bool rm_paired(const char *req)
 }
 static void rm_pair(int fd, const char *query)
 {
-    char code[16], cookie[128], tok[RM_TOK + 1];
+    char code[16], cookie[128], tok[RM_TOK + 1], ip[64];
     bool has = query && sl_net_query_param(query, "code", code, sizeof code);
     uint32_t now = net_ms();
     int st;
+    rm_peer(fd, ip, sizeof ip);
     pthread_mutex_lock(&rm_pair_lock);
     if (rm_pcode[0] && (int32_t)(now - rm_pcode_until) >= 0) rm_pcode[0] = '\0';
-    if ((int32_t)(now - rm_plock_until) < 0) st = 429;
+    if ((!has && rm_is_refused(ip)) || ((int32_t)(now - rm_plock_until) < 0 && !strcmp(ip, rm_plock_ip))) st = 429;
     else if (!has)
     {
-        if (!rm_pcode[0])                    /* a code on the player's screen: a new one only when none waits */
+        if (rm_pcode[0] && strcmp(ip, rm_pcode_ip)) st = 409;   /* another phone's code is on the screen */
+        else if (!rm_pcode[0])               /* a code on the player's screen: a new one only when none waits */
         {
+            snprintf(rm_pcode_ip, sizeof rm_pcode_ip, "%s", ip);
+            rm_pfails = 0;
             unsigned char r[4];
             rm_random(r, sizeof r);
             snprintf(rm_pcode, sizeof rm_pcode, "%06lu", (unsigned long)(((uint32_t)r[0] << 24 | r[1] << 16 | r[2] << 8 | r[3]) % 1000000u));
             rm_pcode_serial++;
             rm_pcode_until = now + RM_CODE_MS;   /* asking again keeps neither it nor its tries going */
+            st = 202;
         }
-        st = 202;
+        else st = 202;
     }
     else if (!rm_pcode[0]) st = 410;
+    else if (strcmp(ip, rm_pcode_ip)) st = 403;  /* not the phone the code was shown for: counts for nothing */
     else if (strcmp(code, rm_pcode))
     {
         st = 403;
-        if (++rm_pfails >= RM_TRIES) { rm_pcode[0] = '\0'; rm_pfails = 0; rm_plock_until = now + RM_LOCK_MS; st = 429; }
+        if (++rm_pfails >= RM_TRIES)
+        {
+            rm_pcode[0] = '\0'; rm_pfails = 0;
+            rm_plock_until = now + RM_LOCK_MS;
+            snprintf(rm_plock_ip, sizeof rm_plock_ip, "%s", ip);
+            st = 429;
+        }
     }
     else
     {
@@ -3404,6 +3561,7 @@ static void rm_pair(int fd, const char *query)
         { 200, "200 OK", "{\"ok\":true}" },
         { 202, "202 Accepted", "{\"code\":6}" },   /* the player shows it */
         { 403, "403 Forbidden", "{\"error\":\"code\"}" },
+        { 409, "409 Conflict", "{\"error\":\"busy\"}" },   /* another phone is pairing right now */
         { 410, "410 Gone", "{\"error\":\"expired\"}" },
         { 429, "429 Too Many Requests", "{\"error\":\"wait\"}" },
     };
@@ -3430,6 +3588,12 @@ bool sl_net_remote_pair_code(char *code, size_t n, unsigned *serial)
 void sl_net_remote_pair_cancel(void)
 {
     pthread_mutex_lock(&rm_pair_lock);
+    if (rm_pcode[0] && (int32_t)(net_ms() - rm_pcode_until) >= 0) rm_pcode[0] = '\0';   /* run out: nobody refused it */
+    if (rm_pcode[0] && rm_pcode_ip[0] && !rm_is_refused(rm_pcode_ip))   /* dismissed while it waited: that address asks no more */
+    {
+        if (rm_nrefused == RM_REFUSED) memmove(rm_refused[0], rm_refused[1], sizeof rm_refused[0] * (RM_REFUSED - 1)), rm_nrefused--;
+        snprintf(rm_refused[rm_nrefused++], sizeof rm_refused[0], "%s", rm_pcode_ip);
+    }
     rm_pcode[0] = '\0';
     pthread_mutex_unlock(&rm_pair_lock);
 }
@@ -3451,6 +3615,7 @@ void sl_net_remote_forget(void)
     rm_pcode[0] = '\0';
     rm_pfails = 0;
     rm_plock_until = net_ms();               /* a fresh start: whoever holds the player may pair at once */
+    rm_nrefused = 0;
     pthread_mutex_unlock(&rm_pair_lock);
 }
 /* A question for the UI thread (rm_tick answers it): false when it gave
@@ -3675,6 +3840,7 @@ static void *rm_loop(void *unused)
 bool sl_net_remote_start(void)
 {
     if (rm_up) return true;
+    rm_nrefused = 0;                         /* a new session: earlier "Don't pair" answers are forgotten */
     int one = 1;
     rm_sock = socket(AF_INET, SOCK_STREAM, 0);
     if (rm_sock < 0) return false;
@@ -4003,45 +4169,54 @@ static int scr_http_as(const char *url, const char *body, char *out, size_t cap,
         status = 200;
     }
 #else
-    /* -S prints the server's status line, -q hides the progress bar */
-    const char *argv[] = { "/bin/sh", "-c", body && auth[0] ?
-        "exec /usr/bin/wget -q -S -T 20 -U GabagoolOS -O - --header \"$1\" --post-data \"$2\" \"$3\" 2>&1" : body ?
-        "exec /usr/bin/wget -q -S -T 20 -U GabagoolOS -O - --post-data \"$2\" \"$3\" 2>&1" :
-        "exec /usr/bin/wget -q -S -T 20 -U GabagoolOS -O - --header \"$1\" \"$3\" 2>&1",
-        "wget", auth, body ? body : "", url, NULL };
-    uint32_t t0 = net_ms();
-    net_run(out, cap, 30000, argv);
-    status = scr_status(out);
-    if (!status)
+    /* The system's OpenSSL first: it checks who the server is (tls_peer_ok)
+     * before the token or password goes out. busybox wget's TLS checks
+     * nothing, so it is used only when OpenSSL is missing altogether, never
+     * when a server failed to prove itself (audit, 3 Dec). */
+    char hdr[112] = "";
+    if (auth[0]) snprintf(hdr, sizeof hdr, "%s\r\n", auth);
+    struct scr_buf sb = { out, cap, 0 };
+    struct sl_net_req r;
+    memset(&r, 0, sizeof r);
+    r.method = body ? "POST" : "GET"; r.url = url; r.ua = "GabagoolOS"; r.headers = hdr;
+    r.body = body; r.ctype = listenbrainz ? "application/json" : "application/x-www-form-urlencoded";
+    r.timeout_ms = 20000; r.sink = scr_buf_add; r.ctx = &sb;
+    out[0] = '\0';
+    uint32_t t1 = net_ms();
+    status = sl_net_http_req(&r);
+    memset(hdr, 0, sizeof hdr);
+    if (status > 0)
     {
-        /* wget's own TLS got no answer: once more through the system's
-         * OpenSSL, as the radio and updates go, and say which answered */
-        char why[96], hdr[112] = "";
-        scr_reason(out, why, sizeof why);
-        if (auth[0]) snprintf(hdr, sizeof hdr, "%s\r\n", auth);
-        struct scr_buf sb = { out, cap, 0 };
-        struct sl_net_req r;
-        memset(&r, 0, sizeof r);
-        r.method = body ? "POST" : "GET"; r.url = url; r.ua = "GabagoolOS"; r.headers = hdr;
-        r.body = body; r.ctype = listenbrainz ? "application/json" : "application/x-www-form-urlencoded";
-        r.timeout_ms = 20000; r.sink = scr_buf_add; r.ctx = &sb;
-        out[0] = '\0';
-        uint32_t t1 = net_ms();
-        status = sl_net_http_req(&r);
-        memset(hdr, 0, sizeof hdr);
-        scr_say("net: wget gave no answer in %u ms (%s); OpenSSL: %s%d in %u ms", (unsigned)(t1 - t0), why,
-                r.https_failed ? "TLS failed, " : "", status, (unsigned)(net_ms() - t1));
-        if (status > 0)
-        {
-            /* scr_status reads the status line, as wget's -S printed it */
-            char line[24];
-            int n = snprintf(line, sizeof line, "  HTTP/1.1 %d\n", status);
-            size_t keep = sb.len + (size_t)n < cap ? sb.len : cap - 1 - (size_t)n;
-            memmove(out + n, out, keep);
-            memcpy(out, line, (size_t)n);
-            out[n + keep] = '\0';
-        }
-        else status = -1;
+        /* scr_status reads the status line, as wget's -S printed it */
+        char line[24];
+        int n = snprintf(line, sizeof line, "  HTTP/1.1 %d\n", status);
+        size_t keep = sb.len + (size_t)n < cap ? sb.len : cap - 1 - (size_t)n;
+        memmove(out + n, out, keep);
+        memcpy(out, line, (size_t)n);
+        out[n + keep] = '\0';
+    }
+    else if (r.cert_bad)
+    {
+        scr_say("net: the server could not prove who it is: nothing sent");
+        status = -1;
+    }
+    else if (r.https_failed)
+    {
+        /* no OpenSSL on this player at all: wget, as before */
+        const char *argv[] = { "/bin/sh", "-c", body && auth[0] ?
+            "exec /usr/bin/wget -q -S -T 20 -U GabagoolOS -O - --header \"$1\" --post-data \"$2\" \"$3\" 2>&1" : body ?
+            "exec /usr/bin/wget -q -S -T 20 -U GabagoolOS -O - --post-data \"$2\" \"$3\" 2>&1" :
+            "exec /usr/bin/wget -q -S -T 20 -U GabagoolOS -O - --header \"$1\" \"$3\" 2>&1",
+            "wget", auth, body ? body : "", url, NULL };
+        net_run(out, cap, 30000, argv);
+        status = scr_status(out);
+        if (!status) status = -1;
+        scr_say("net: no OpenSSL; wget: %d", status);
+    }
+    else
+    {
+        scr_say("net: no answer in %u ms", (unsigned)(net_ms() - t1));
+        status = -1;
     }
 #endif
     /* whatever came back, the token is not in it (a Last.fm answer is
@@ -4100,6 +4275,33 @@ int sl_net_http_get(const char *url, const char *ua, char *out, size_t cap, cons
  * to another. sink returning false, *stop set or timeout_ms with nothing
  * coming ends it. Returns the HTTP status, -1 with no answer. Blocking:
  * a worker thread's. */
+/* The same for a request that carries a password or token in its address
+ * (Subsonic): over HTTPS through the system's OpenSSL, which makes the
+ * server prove who it is first (tls_peer_ok); wget only on a player with
+ * no OpenSSL at all, never after a server failed to prove itself. */
+int sl_net_http_stream_checked(const char *url, const char *ua, int timeout_ms, bool (*sink)(void *ctx, const char *data, size_t n),
+                               void *ctx, volatile bool *stop)
+{
+#ifndef NET_DEMO
+    if (!strncasecmp(url, "https://", 8))
+    {
+        struct sl_net_req r;
+        memset(&r, 0, sizeof r);
+        r.method = "GET"; r.url = url; r.ua = ua; r.timeout_ms = timeout_ms; r.stop = stop; r.sink = sink; r.ctx = ctx;
+        int status = sl_net_http_req(&r);
+        if (status > 0 || r.cert_bad || !r.https_failed) return status > 0 ? status : -1;
+    }
+#endif
+    return sl_net_http_stream(url, ua, timeout_ms, sink, ctx, stop);
+}
+bool sl_net_tls_checked(void)
+{
+#ifdef NET_DEMO
+    return true;
+#else
+    return tls_load() && tls.checks;
+#endif
+}
 int sl_net_http_stream(const char *url, const char *ua, int timeout_ms, bool (*sink)(void *ctx, const char *data, size_t n),
                        void *ctx, volatile bool *stop)
 {
@@ -4431,6 +4633,7 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
 {
     r->date = 0;
     r->https_failed = false;
+    r->cert_bad = false;
 #if defined(SIMULATOR) || defined(SLOPPY_NET_TEST)
     if (sl_net_req_fake) return sl_net_req_fake(r);
 #endif
@@ -4476,14 +4679,19 @@ static int nr_http_req(struct sl_net_req *r, char *hd, size_t hd_cap)
             if (ssl && tls.set_fd(ssl, c.s) == 1)
             {
                 tls.ctrl(ssl, 55, 0, host);   /* SSL_set_tlsext_host_name */
+                if (tls.set1_host) tls.set1_host(ssl, host);   /* the certificate must be for this name */
                 struct timeval tv = { 20, 0 };
                 setsockopt(c.s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-                if (tls.connect(ssl) == 1) c.ssl = ssl;
+                if (tls.connect(ssl) == 1)
+                {
+                    if (r->any_cert || tls_peer_ok(ssl, host)) c.ssl = ssl;
+                    else { r->cert_bad = true; if (r->trace) sl_log("%s: %s could not prove who it is", r->trace, host); }
+                }
                 struct timeval t1 = { 1, 0 };
                 setsockopt(c.s, SOL_SOCKET, SO_RCVTIMEO, &t1, sizeof t1);
             }
             if (r->trace) sl_log("%s: TLS %s after %u ms", r->trace, c.ssl ? "up" : "did not start", (unsigned)(net_ms() - t0));
-            if (!c.ssl) { if (ssl) tls.ssl_free(ssl); nr_close(&c); r->https_failed = true; return -1; }
+            if (!c.ssl) { if (ssl) tls.ssl_free(ssl); nr_close(&c); r->https_failed = !r->cert_bad; return -1; }
         }
 #endif
         size_t blen = r->body ? strlen(r->body) : 0;

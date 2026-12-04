@@ -2426,4 +2426,5 @@ AR = {
 'It needs one, two or four channels': 'يلزم قناة واحدة أو قناتان أو أربع',
 'This file is silent': 'هذا الملف صامت',
 'Not enough memory for this file': 'لا توجد ذاكرة كافية لهذا الملف',
+'Turning off in %d s': 'يُطفأ خلال %d ث',
 }

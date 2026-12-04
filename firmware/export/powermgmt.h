@@ -169,6 +169,9 @@ void set_keypress_restarts_sleep_timer(bool enable);
 void handle_auto_poweroff(void);
 void set_car_adapter_mode(bool setting);
 void reset_poweroff_timer(void);
+#ifdef HAVE_SLOPPY_UI
+long poweroff_idle_ticks(void);
+#endif
 void cancel_shutdown(void);
 void shutdown_hw(enum shutdown_type sd_type);
 void sys_poweroff(void);

@@ -2447,6 +2447,7 @@ T = [
 ('It needs one, two or four channels', 'Necesita uno, dos o cuatro canales', 'Il faut un, deux ou quatre canaux', 'Es braucht einen, zwei oder vier Kanäle', 'נדרשים ערוץ אחד, שניים או ארבעה'),
 ('This file is silent', 'Este archivo está en silencio', 'Ce fichier est silencieux', 'Diese Datei ist stumm', 'הקובץ הזה שקט לגמרי'),
 ('Not enough memory for this file', 'No hay memoria suficiente para este archivo', 'Pas assez de mémoire pour ce fichier', 'Nicht genug Speicher für diese Datei', 'אין מספיק זיכרון לקובץ הזה'),
+('Turning off in %d s', 'Se apaga en %d s', 'Extinction dans %d s', 'Schaltet in %d s aus', 'נכבה בעוד %d שניות'),
 ]
 
 

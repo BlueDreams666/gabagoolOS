@@ -2414,4 +2414,5 @@ PL = {
 'It needs one, two or four channels': 'Potrzebny jeden, dwa lub cztery kanały',
 'This file is silent': 'Ten plik jest cichy',
 'Not enough memory for this file': 'Za mało pamięci na ten plik',
+'Turning off in %d s': 'Wyłączenie za %d s',
 }

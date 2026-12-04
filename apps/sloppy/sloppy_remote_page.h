@@ -185,7 +185,7 @@ static const char sl_remote_html[] =
     "function get(u){return fetch(u,{cache:\"no-store\"}).then(function(r){if(r.status==401){pairOn();throw 401}if(!r.ok)throw r.status;return r.json()})}\n"
     "var paired=1;\n"
     "function pairOn(){if(!paired)return;paired=0;document.body.classList.add(\"lock\");$(\"pair\").hidden=false;$(\"pc\").value=\"\";$(\"pe\").textContent=\"\";ask()}\n"
-    "function ask(){fetch(\"/pair\",{cache:\"no-store\"}).then(function(r){if(r.status==429)$(\"pe\").textContent=t(\"Too many tries. Wait a minute, then try again.\")}).catch(function(){})}\n"
+    "function ask(){fetch(\"/pair\",{cache:\"no-store\"}).then(function(r){if(r.status==429)$(\"pe\").textContent=t(\"Too many tries. Wait a minute, then try again.\");if(r.status==409)$(\"pe\").textContent=t(\"Another phone is pairing. Try again in two minutes.\")}).catch(function(){})}\n"
     "function online(ok){fails=ok?0:fails+1;document.body.classList.toggle(\"off\",fails>1);if(fails>1&&playing){base+=performance.now()-at;at=performance.now();playing=false}}\n"
     "function toast(s){var e=$(\"toast\");e.textContent=s;e.classList.add(\"on\");clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove(\"on\")},1600)}\n"
     "function buzz(){if(navigator.vibrate)navigator.vibrate(8)}\n"

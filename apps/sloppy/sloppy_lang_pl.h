@@ -2347,6 +2347,8 @@
 { "Type the code the player shows.", "Wpisz kod, który pokazuje odtwarzacz." },
 { "That code is not right.", "Ten kod jest błędny." },
 { "Too many tries. Wait a minute, then try again.", "Za dużo prób. Poczekaj minutę i spróbuj ponownie." },
+{ "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.", "Gdy debugowanie jest włączone, każdy komputer, do którego podłączysz odtwarzacz, ma nad nim pełną kontrolę. Używaj go tylko z własnym komputerem." },
+{ "Another phone is pairing. Try again in two minutes.", "Trwa parowanie innego telefonu. Spróbuj ponownie za dwie minuty." },
 { "That code ran out. Type the new one.", "Ten kod wygasł. Wpisz nowy." },
 { "Type this code on your phone to let it control the player.", "Wpisz ten kod w telefonie, by mógł sterować odtwarzaczem." },
 { "Phone paired", "Sparowano telefon" },
@@ -2409,3 +2411,4 @@
 { "It needs one, two or four channels", "Potrzebny jeden, dwa lub cztery kanały" },
 { "This file is silent", "Ten plik jest cichy" },
 { "Not enough memory for this file", "Za mało pamięci na ten plik" },
+{ "Turning off in %d s", "Wyłączenie za %d s" },

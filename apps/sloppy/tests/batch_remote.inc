@@ -302,6 +302,9 @@ static void rm_pair_tests(void)
     assert(!rm_pair_obj && !sl_net_remote_pair_code(wrong, sizeof wrong, &serial));
     snprintf(path, sizeof path, "/pair?code=%s", code);
     rmt_get_as(path, "", 410);
+    rmt_get_as("/pair", "", 429);        /* the phone turned away puts no new page up (audit, 3 Dec) */
+    assert(!sl_net_remote_pair_code(wrong, sizeof wrong, &serial));
+    sl_net_remote_forget();              /* until the owner starts over */
 
     rm_test_pair();                      /* paired again, for the rest */
     assert(sl_net_remote_paired() == 1);

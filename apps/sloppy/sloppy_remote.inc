@@ -36,7 +36,7 @@ static const char *const rm_words[] = {
     "Take screenshot", "Not connected", "Keep it on your home screen", "Tap Share, then Add to Home Screen.",
     "Open the browser menu, then Add to Home screen.", "Done", "Software update", "Send an update file",
     "Pair this phone", "Type the code the player shows.", "Pair", "That code is not right.",
-    "Too many tries. Wait a minute, then try again.", "That code ran out. Type the new one.",
+    "Too many tries. Wait a minute, then try again.", "Another phone is pairing. Try again in two minutes.", "That code ran out. Type the new one.",
     "Download bug report",
 };
 
@@ -353,7 +353,11 @@ static unsigned rm_pair_shown;
 static int rm_pair_n = -1;
 static void rm_pair_close(void)
 {
-    if (rm_pair_obj && npages && pages[npages - 1] == rm_pair_obj) { page_pop(); rm_pair_obj = NULL; }   /* gone as it slides away */
+    if (rm_pair_obj && npages && pages[npages - 1] == rm_pair_obj)
+    {
+        rm_pair_obj = NULL;                /* first: closed by the player, not refused by the owner (rm_pair_deleted) */
+        page_pop();                        /* gone as it slides away */
+    }
 }
 static void rm_pair_deleted(lv_event_t *e)
 {

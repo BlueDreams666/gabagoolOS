@@ -2347,6 +2347,8 @@
 { "Type the code the player shows.", "Zadejte kód, který ukazuje přehrávač." },
 { "That code is not right.", "Tento kód není správný." },
 { "Too many tries. Wait a minute, then try again.", "Příliš mnoho pokusů. Počkejte minutu a zkuste to znovu." },
+{ "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.", "Se zapnutým laděním získá každý počítač, ke kterému přehrávač připojíte, nad ním plnou kontrolu. Používejte ho jen se svým počítačem." },
+{ "Another phone is pairing. Try again in two minutes.", "Právě se páruje jiný telefon. Zkuste to znovu za dvě minuty." },
 { "That code ran out. Type the new one.", "Platnost kódu vypršela. Zadejte nový." },
 { "Type this code on your phone to let it control the player.", "Zadejte tento kód v telefonu, aby mohl ovládat přehrávač." },
 { "Phone paired", "Telefon spárován" },
@@ -2409,3 +2411,4 @@
 { "It needs one, two or four channels", "Je potřeba jeden, dva nebo čtyři kanály" },
 { "This file is silent", "Tento soubor je tichý" },
 { "Not enough memory for this file", "Na tento soubor není dost paměti" },
+{ "Turning off in %d s", "Vypnutí za %d s" },

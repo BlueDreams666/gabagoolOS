@@ -162,6 +162,9 @@ extern int (*sl_net_http_fake)(const char *url, char *out, size_t cap, const cha
 /* A GET read as it comes: sink gets the body a slice at a time (false
  * from it ends the request, as do *stop and timeout_ms of silence). The
  * HTTP status, -1 with no answer. Blocking: a worker thread's. */
+int sl_net_http_stream_checked(const char *url, const char *ua, int timeout_ms, bool (*sink)(void *ctx, const char *data, size_t n),
+                               void *ctx, volatile bool *stop);   /* for addresses that carry a secret */
+bool sl_net_tls_checked(void);            /* HTTPS here can tell who a server is */
 int sl_net_http_stream(const char *url, const char *ua, int timeout_ms, bool (*sink)(void *ctx, const char *data, size_t n),
                        void *ctx, volatile bool *stop);
 /* A download that runs by itself (wget -c: a part on the card is carried
@@ -195,6 +198,8 @@ struct sl_net_req {
     void *ctx;
     long long date;
     bool https_failed;
+    bool cert_bad;                        /* the server could not prove who it is: nothing was sent */
+    bool any_cert;                        /* set: no secret goes out and what comes back is checked otherwise (a signed update) */
     const char *trace;                    /* set: each step of the way is logged under this name */
 };
 int sl_net_http_req(struct sl_net_req *r);

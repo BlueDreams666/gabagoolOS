@@ -1104,6 +1104,14 @@ void reset_poweroff_timer(void)
         set_sleep_timer(sleeptimer_duration);
 }
 
+#ifdef HAVE_SLOPPY_UI
+/* ticks since the idle poweroff timer was last reset (for the log) */
+long poweroff_idle_ticks(void)
+{
+    return current_tick - last_event_tick;
+}
+#endif
+
 #ifndef BOOTLOADER
 static void sys_shutdown_common(void)
 {

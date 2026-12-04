@@ -284,7 +284,7 @@ static void sq_run_playlists(char *words[], int nw)
     char f[256], nm[MAX_PATH];
     for (int i = 0; i < sq_pls_n; i++)
     {
-        strlcpy(nm, sq_pls[i], sizeof nm);
+        strlcpy(nm, pls_base(sq_pls[i]), sizeof nm);
         char *dot = strrchr(nm, '.');
         if (dot && dot != nm) *dot = '\0';
         sl_q_fold(nm, f, sizeof f);
@@ -299,7 +299,7 @@ static void sq_run_playlists(char *words[], int nw)
     section(sq_body, b);
     for (int k = 0; k < n; k++)
     {
-        strlcpy(nm, sq_pls[hit[k]], sizeof nm);
+        strlcpy(nm, pls_base(sq_pls[hit[k]]), sizeof nm);
         char *dot = strrchr(nm, '.');
         if (dot && dot != nm) *dot = '\0';
         lv_obj_t *r = sq_result_row("", "Playlist", -1, sq_playlist_cb, hit[k]);

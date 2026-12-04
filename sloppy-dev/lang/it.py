@@ -2414,4 +2414,5 @@ IT = {
 'It needs one, two or four channels': 'Servono uno, due o quattro canali',
 'This file is silent': 'Questo file è muto',
 'Not enough memory for this file': 'Memoria insufficiente per questo file',
+'Turning off in %d s': 'Spegnimento tra %d s',
 }

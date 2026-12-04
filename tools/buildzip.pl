@@ -444,6 +444,10 @@ sub buildzip {
         glob_mkdir("$temp_dir/sloppy");
         glob_mkdir("$temp_dir/sloppy/fonts");
         glob_copy("$ROOT/apps/sloppy/fonts/packs/*.slf", "$temp_dir/sloppy/fonts/");
+        # the authorities HTTPS servers are checked against (the system has none);
+        # outside sloppy/ so a software update can renew them
+        glob_mkdir("$temp_dir/certs");
+        glob_copy("$ROOT/apps/sloppy/certs/ca.pem", "$temp_dir/certs/");
     }
 
     glob_mkdir("$temp_dir/langs");

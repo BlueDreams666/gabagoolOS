@@ -2347,6 +2347,8 @@
 { "Type the code the player shows.", "プレーヤーに表示されたコードを入力してください。" },
 { "That code is not right.", "コードが正しくありません。" },
 { "Too many tries. Wait a minute, then try again.", "試行回数が多すぎます。1分待ってからもう一度お試しください。" },
+{ "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.", "デバッグをオンにすると、接続したどのコンピュータでもプレーヤーを完全に操作できます。自分のコンピュータでのみ使ってください。" },
+{ "Another phone is pairing. Try again in two minutes.", "別のスマートフォンがペアリング中です。2分後にもう一度お試しください。" },
 { "That code ran out. Type the new one.", "コードの期限が切れました。新しいコードを入力してください。" },
 { "Type this code on your phone to let it control the player.", "このコードをスマートフォンに入力すると、プレーヤーを操作できるようになります。" },
 { "Phone paired", "スマートフォンをペアリングしました" },
@@ -2409,3 +2411,4 @@
 { "It needs one, two or four channels", "1、2、4 チャンネルが必要です" },
 { "This file is silent", "このファイルは無音です" },
 { "Not enough memory for this file", "メモリが足りません" },
+{ "Turning off in %d s", "%d 秒後に電源オフ" },

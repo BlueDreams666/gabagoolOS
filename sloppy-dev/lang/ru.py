@@ -2414,4 +2414,5 @@ RU = {
 'It needs one, two or four channels': 'Нужен один, два или четыре канала',
 'This file is silent': 'В этом файле тишина',
 'Not enough memory for this file': 'Недостаточно памяти для этого файла',
+'Turning off in %d s': 'Выключение через %d с',
 }

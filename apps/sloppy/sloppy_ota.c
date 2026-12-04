@@ -607,11 +607,18 @@ static struct zent *zip_find(struct zip *z, const char *name)
     for (int i = 0; i < z->n; i++) if (!strcmp(z->e[i].name, name)) return &z->e[i];
     return NULL;
 }
-struct zrd { int fd; uint64_t at, left; bool stop; };
+struct zrd { int fd; uint64_t at, left; bool stop; uint32_t pad; };
 struct zwr { int fd; struct ota_sha h; uint64_t n, cap; bool bad, over; };
 static uint32_t zrd_cb(void *block, uint32_t size, void *ctx)
 {
     struct zrd *r = ctx;
+    if (!r->left && r->pad)   /* past the entry's end: zeros, as inflate takes in a whole code's width (up to 15 bits) before the last code */
+    {
+        uint32_t n = r->pad < size ? r->pad : size;
+        memset(block, 0, n);
+        r->pad -= n;
+        return n;
+    }
     if (!r->left || stopping()) { r->stop = r->left != 0; return 0; }
     uint32_t n = r->left < size ? (uint32_t)r->left : size;
     ssize_t g = pread(r->fd, block, n, (off_t)r->at);
@@ -653,6 +660,7 @@ static int zip_unpack(struct zip *z, struct zent *e, const struct ota_file *f, c
     }
     else if (!why)
     {
+        r.pad = 4;                        /* deflate only; anything wrong made of the zeros, the size and hash checks catch */
         int rc = inflate(inf, INFLATE_RAW, zrd_cb, &r, zwr_cb, &w);
         if (r.stop) why = SL_OTA_E_STOPPED;
         else if (w.bad) why = w.over ? SL_OTA_E_DAMAGED : SL_OTA_E_CARD;
@@ -1764,6 +1772,7 @@ static int net_get_direct(const char *url, const char *ua, int timeout_ms, bool 
     memset(&r, 0, sizeof r);
     r.method = "GET"; r.url = url; r.ua = ua; r.timeout_ms = timeout_ms; r.stop = &on.stop; r.sink = sink; r.ctx = ctx;
     r.trace = "update: online";
+    r.any_cert = true;                   /* the feed carries no secret, and an update installs only with our signature */
     int status = sl_net_http_req(&r);
     if (status != 200) sl_log("update: online: OpenSSL gave HTTP %d%s", status, r.https_failed ? " (TLS did not start)" : "");
     return status;

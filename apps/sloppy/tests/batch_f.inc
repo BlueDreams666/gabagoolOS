@@ -158,7 +158,7 @@ static void f_batlog_tests(void) {
         char line[160]; int fd_ = open(BL_FILE, O_RDONLY); int got_ = read(fd_, line, sizeof line - 1); close(fd_);
         assert(got_ > (int)sizeof BL_HEAD); line[got_] = '\0';
         int commas = 0; for (char *q = line + sizeof BL_HEAD - 1; *q && *q != '\n'; q++) commas += *q == ',';
-        assert(commas == 13);
+        assert(commas == 15);
     }
     uint32_t w0 = bl_writes;
     bl_tick(); bl_tick(); bl_tick();
@@ -181,6 +181,30 @@ static void f_batlog_tests(void) {
     /* off: nothing */
     global_settings.sloppy_battery_log = 0; w0 = bl_writes;
     bl_tick(); assert(bl_writes == w0);
+    {   /* Auto power off overdue: one line a dark stretch saying what holds it, none before its time or with it off */
+        bool dark_was = wallpaper_screen_dark; uint32_t at_was = sl_power_dark_ms; int off_was = global_settings.poweroff;
+        int status_was = test_status; test_status = 0;   /* silent: a song left playing by an earlier test holds it */
+        const char *late = "auto power off is late: set to 10 min, dark and silent 13 min, its timer last put back 7 s ago";
+        wallpaper_screen_dark = true; global_settings.poweroff = 10; test_poweroff_idle = 7 * HZ;
+        sl_power_dark_ms = sl_ms() - 11 * 60000u; sl_poweroff_late();
+        assert(!fake_has(ROCKBOX_DIR "/sloppy/sloppy.log", "auto power off is late"));
+        global_settings.poweroff = 0; sl_power_dark_ms = sl_ms() - 13 * 60000u; sl_poweroff_late();
+        assert(!fake_has(ROCKBOX_DIR "/sloppy/sloppy.log", "auto power off is late"));
+        global_settings.poweroff = 10; sl_poweroff_late();
+        assert(fake_has(ROCKBOX_DIR "/sloppy/sloppy.log", late));
+        int size = f_fake_size(ROCKBOX_DIR "/sloppy/sloppy.log");
+        sl_poweroff_late();
+        assert(f_fake_size(ROCKBOX_DIR "/sloppy/sloppy.log") == size);   /* once */
+        /* the backstop: at twice the time, off; not with a cable in, not while music comes from elsewhere */
+        int off0 = poweroffs;
+        sl_power_dark_ms = sl_ms() - 19 * 60000u; sl_poweroff_late(); assert(poweroffs == off0);
+        sl_power_dark_ms = sl_ms() - 20 * 60000u; test_charging = true; sl_poweroff_late(); assert(poweroffs == off0);
+        test_charging = false; st_active = true; sl_poweroff_late(); assert(poweroffs == off0);
+        st_active = false; sl_poweroff_late();
+        assert(poweroffs == off0 + 1 && fake_has(ROCKBOX_DIR "/sloppy/sloppy.log", "auto power off: turning off anyway, dark and silent 20 min"));
+        sl_poweroff_late(); assert(poweroffs == off0 + 1);   /* once, not every second */
+        wallpaper_screen_dark = dark_was; sl_power_dark_ms = at_was; global_settings.poweroff = off_was; test_status = status_was;
+    }
     /* the graph's reading: the last day, the drain while off the charger */
     long now = (long)time(NULL);
     f_bl_day(now);
@@ -566,12 +590,35 @@ static void f_t9_tests(void) {
 }
 #endif
 
+/* HiBy's own firmware keeps playlists in /playlist_data, as "a:\\" paths:
+ * they're listed beside ours by name alone, sorted in, and open whole
+ * (Reddit, 3 Dec: m3u playlists missing). */
+#ifndef SL_F_BASE
+static void f_hiby_playlists_tests(void) {
+    const char *line = "a:\\Music\\x.flac\n";
+    fake_put("/playlist_data/Zz HiBy mix.m3u", line, strlen(line));
+    char **l = NULL; int n = pls_list_names(&l), at = -1;
+    for (int i = 0; i < n; i++) if (!strcmp(l[i], "/playlist_data/Zz HiBy mix.m3u")) at = i;
+    assert(at >= 0);
+    assert(!strcmp(pls_base(l[at]), "Zz HiBy mix.m3u"));
+    char full[MAX_PATH]; assert(pls_full(full, sizeof full, l[at]) && !strcmp(full, "/playlist_data/Zz HiBy mix.m3u"));
+    for (int i = 0; i < n; i++) free(l[i]);
+    free(l);
+    sl_saved_playlists_page(0); frame(300);
+    assert(find_label(top_body(), "Zz HiBy mix"));
+    assert(!find_label(top_body(), "No saved playlists found. Rockbox playlists in the Playlists folder will appear here."));
+    page_pop(); frame(200);
+    assert(!remove("/playlist_data/Zz HiBy mix.m3u"));
+}
+#endif
+
 static void f_tests(void) {
 #ifndef SL_F_BASE
     f_np_album_tests();
     f_clock_tests();
     f_corner_tests();
     f_batlog_tests();
+    f_hiby_playlists_tests();
     f_erase_tests();
     f_saver_tests();
     f_car_tests();

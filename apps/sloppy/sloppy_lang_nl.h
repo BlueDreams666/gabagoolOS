@@ -2347,6 +2347,8 @@
 { "Type the code the player shows.", "Typ de code die de speler toont." },
 { "That code is not right.", "Die code klopt niet." },
 { "Too many tries. Wait a minute, then try again.", "Te veel pogingen. Wacht een minuut en probeer het opnieuw." },
+{ "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.", "Met foutopsporing aan krijgt elke computer waarop je de speler aansluit volledige controle. Gebruik het alleen met je eigen computer." },
+{ "Another phone is pairing. Try again in two minutes.", "Er wordt al een andere telefoon gekoppeld. Probeer het over twee minuten opnieuw." },
 { "That code ran out. Type the new one.", "Die code is verlopen. Typ de nieuwe." },
 { "Type this code on your phone to let it control the player.", "Typ deze code op je telefoon om hem de speler te laten bedienen." },
 { "Phone paired", "Telefoon gekoppeld" },
@@ -2409,3 +2411,4 @@
 { "It needs one, two or four channels", "Er zijn één, twee of vier kanalen nodig" },
 { "This file is silent", "Dit bestand is stil" },
 { "Not enough memory for this file", "Niet genoeg geheugen voor dit bestand" },
+{ "Turning off in %d s", "Gaat uit over %d s" },

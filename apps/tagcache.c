@@ -5290,12 +5290,21 @@ static bool check_dir(const char *dirname, int add_files)
         if (is_dotdir_name(entry->d_name))
             continue;
 
+        struct dirinfo info = dir_get_info(dir, entry);
+
+        /* GabagoolOS: hidden folders (.Trashes, where a Mac puts what is
+           deleted from the card, .Spotlight-V100, .fseventsd ...) and a
+           Mac's "._" files beside each song are not music: deleted albums
+           kept coming back from the trash (Reddit, 3 Dec). */
+        if (entry->d_name[0] == '.' &&
+            ((info.attribute & ATTR_DIRECTORY) || entry->d_name[1] == '_'))
+            continue;
+
         /* Threads are cooperative: without this, a big folder, or one full
            of files that are not music (add_tagcache returns early and does
            not yield), keeps the UI from drawing until it is done. */
         do_timed_yield();
 
-        struct dirinfo info = dir_get_info(dir, entry);
         size_t len = strlen(curpath);
         path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,
                     sizeof (curpath) - len);

@@ -2347,6 +2347,8 @@
 { "Type the code the player shows.", "Введите код, который показывает плеер." },
 { "That code is not right.", "Неверный код." },
 { "Too many tries. Wait a minute, then try again.", "Слишком много попыток. Подождите минуту и попробуйте снова." },
+{ "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.", "Когда включена отладка, любой компьютер, к которому вы подключите плеер, получает над ним полный контроль. Используйте её только со своим компьютером." },
+{ "Another phone is pairing. Try again in two minutes.", "Сейчас подключается другой телефон. Попробуйте снова через две минуты." },
 { "That code ran out. Type the new one.", "Срок действия кода истёк. Введите новый." },
 { "Type this code on your phone to let it control the player.", "Введите этот код на телефоне, чтобы он мог управлять плеером." },
 { "Phone paired", "Телефон подключён" },
@@ -2409,3 +2411,4 @@
 { "It needs one, two or four channels", "Нужен один, два или четыре канала" },
 { "This file is silent", "В этом файле тишина" },
 { "Not enough memory for this file", "Недостаточно памяти для этого файла" },
+{ "Turning off in %d s", "Выключение через %d с" },

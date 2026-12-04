@@ -2414,4 +2414,5 @@ JA = {
 'It needs one, two or four channels': '1、2、4 チャンネルが必要です',
 'This file is silent': 'このファイルは無音です',
 'Not enough memory for this file': 'メモリが足りません',
+'Turning off in %d s': '%d 秒後に電源オフ',
 }

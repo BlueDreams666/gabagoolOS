@@ -25,7 +25,7 @@ struct bl_pt { int32_t t; int8_t level; uint8_t flags; uint16_t mv; };
  * passes and the player's processor time and wake-ups since the last line,
  * Wi-Fi (0 off, 1 resting, 2 on, 3 joined), Bluetooth (0 off, 1 on,
  * 2 linked, 3 carrying music), the brightness, the panel awake, the clock. */
-#define BL_HEAD "time,level,mv,charging,screen,playing,loops,cpu_ms,wakes,wifi,bt,bright,lcd,mhz\n"
+#define BL_HEAD "time,level,mv,charging,screen,playing,loops,cpu_ms,wakes,wifi,bt,bright,lcd,mhz,gauge,ma\n"
 static uint32_t bl_loops;                /* counted by the main loop */
 static int bl_extra(char *b, int n);     /* sloppy.c, where the radios are known */
 

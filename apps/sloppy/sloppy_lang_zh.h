@@ -2347,6 +2347,8 @@
 { "Type the code the player shows.", "输入播放器上显示的代码。" },
 { "That code is not right.", "代码不正确。" },
 { "Too many tries. Wait a minute, then try again.", "尝试次数过多。请等待一分钟后再试。" },
+{ "With Debugging on, any computer you plug into gets full control of the player. Use it only with your own computer.", "开启调试后，你连接的任何电脑都能完全控制播放器。请只在自己的电脑上使用。" },
+{ "Another phone is pairing. Try again in two minutes.", "另一部手机正在配对。请两分钟后再试。" },
 { "That code ran out. Type the new one.", "代码已过期。请输入新代码。" },
 { "Type this code on your phone to let it control the player.", "在手机上输入此代码，即可用它控制播放器。" },
 { "Phone paired", "手机已配对" },
@@ -2409,3 +2411,4 @@
 { "It needs one, two or four channels", "需要一、二或四声道" },
 { "This file is silent", "此文件没有声音" },
 { "Not enough memory for this file", "内存不足，无法使用此文件" },
+{ "Turning off in %d s", "%d 秒后关机" },

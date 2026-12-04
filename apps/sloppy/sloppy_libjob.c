@@ -101,7 +101,8 @@ bool sl_libjob_json_str(const char *json, const char *key, char *out, size_t cap
                 char h[5] = { p[1], p[2], p[3], p[4], 0 };
                 unsigned v = (unsigned)strtoul(h, NULL, 16);
                 p += 4;
-                if (v >= 0xd800 && v < 0xdc00 && p[1] == '\\' && p[2] == 'u')
+                if (v >= 0xd800 && v < 0xdc00 && p[1] == '\\' && p[2] == 'u' && isxdigit((unsigned char)p[3]) &&
+                    isxdigit((unsigned char)p[4]) && isxdigit((unsigned char)p[5]) && isxdigit((unsigned char)p[6]))
                 {
                     char l[5] = { p[3], p[4], p[5], p[6], 0 };
                     unsigned lo = (unsigned)strtoul(l, NULL, 16);

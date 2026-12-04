@@ -2414,4 +2414,5 @@ CS = {
 'It needs one, two or four channels': 'Je potřeba jeden, dva nebo čtyři kanály',
 'This file is silent': 'Tento soubor je tichý',
 'Not enough memory for this file': 'Na tento soubor není dost paměti',
+'Turning off in %d s': 'Vypnutí za %d s',
 }

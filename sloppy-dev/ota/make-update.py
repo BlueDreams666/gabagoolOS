@@ -15,6 +15,12 @@ the zip and of every file. Only files under .rockbox/ are put in, never
       writes OUT.manifest.json and OUT.payload.zip. With --from only what
       changed goes in, and what is gone is listed to remove (then give
       --min-from the old version). notes.json: {"en": "...", "he": "..."}
+      Every file is deflated, then unpacked from the payload the way the
+      player does it: Rockbox's inflate (firmware/common/inflate.c, built
+      here into inflate-check with CC, default cc) given exactly the entry's
+      compressed size. A file whose stream fails that way goes in stored
+      instead (the player calls it damaged otherwise); any file still not
+      coming out right stops it.
   make-update.py sign --key KEY.pem OUT        (OpenSSL 3: pkeyutl -rawin)
       writes OUT.manifest.sig
   make-update.py pack OUT
@@ -31,7 +37,7 @@ the zip and of every file. Only files under .rockbox/ are put in, never
 OPENSSL=/path/to/openssl picks the openssl to run (default: openssl).
 The file: b"GBUPDATE\\x01\\0\\0\\0", u32 LE manifest length, u32 LE 64,
 the manifest, the signature, the zip."""
-import argparse, datetime, hashlib, json, os, struct, subprocess, sys, zipfile
+import argparse, datetime, hashlib, json, os, shutil, struct, subprocess, sys, tempfile, zipfile, zlib
 
 MAGIC = b'GBUPDATE\x01\x00\x00\x00'
 SKIP = ('.rockbox/sloppy/', '.rockbox/update/')
@@ -62,6 +68,80 @@ def files_of(zpath):
     return out
 
 
+def inflate_check_tool(tmp):
+    """inflate-check, built from the player's own inflate.c; checked on a stream
+    that must come out and one cut short that must not"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.normpath(os.path.join(here, '..', '..'))
+    tool = os.path.join(tmp, 'inflate-check')
+    cmd = [os.environ.get('CC', 'cc'), '-O2', '-std=gnu11', '-I', os.path.join(here, 'inflate-check'),
+           '-I', os.path.join(root, 'firmware', 'include'), '-o', tool,
+           os.path.join(here, 'inflate-check', 'inflate-check.c'), os.path.join(root, 'firmware', 'common', 'inflate.c')]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:
+        raise SystemExit(f'can\'t build inflate-check ({e}): no update is made without it')
+    if r.returncode or not os.access(tool, os.X_OK):
+        raise SystemExit('can\'t build inflate-check: no update is made without it\n' + ' '.join(cmd) + '\n' + r.stderr)
+    data = b''.join(b'%d gabagool %d\n' % (i, i * i) for i in range(4000))
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    raw = c.compress(data) + c.flush()
+    sample = os.path.join(tmp, 'sample')
+    with open(sample, 'wb') as f:
+        f.write(b'xx' + raw + b'yy')
+    if unpack_check(tool, sample, 2, len(raw)) != data or unpack_check(tool, sample, 2, len(raw) - 1) is not None:
+        raise SystemExit('inflate-check does not tell a whole stream from a cut one: no update is made')
+    return tool
+
+
+def unpack_check(tool, path, off, length):
+    """what the player's inflate gives for that stream, or None when it fails"""
+    try:
+        r = subprocess.run([tool, path, str(off), str(length)], capture_output=True)
+    except OSError as e:
+        raise SystemExit(f'can\'t run inflate-check ({e}): no update is made without it')
+    if r.returncode == 1:
+        return None
+    if r.returncode:
+        raise SystemExit(f'inflate-check broke on {path} at {off}: {r.stderr.decode(errors="replace")}')
+    return r.stdout
+
+
+def player_unpacks(tool, payload, put):
+    """unpack every entry of the payload as the player does: the names whose files
+    did not come out exactly (a deflated stream its inflate fails on)"""
+    bad = []
+    with open(payload, 'rb') as f:
+        zb = f.read()
+    with zipfile.ZipFile(payload) as z:
+        infos = z.infolist()
+    if sorted(i.filename for i in infos) != sorted(put):
+        raise SystemExit('the payload does not hold exactly the files it should')
+    for i in infos:
+        lo = i.header_offset
+        if zb[lo:lo + 4] != b'PK\x03\x04' or i.flag_bits & 0x09 or i.file_size != len(put[i.filename]):
+            raise SystemExit(f'{i.filename}: not an entry the player reads')
+        nl, xl = struct.unpack('<HH', zb[lo + 26:lo + 30])
+        data = lo + 30 + nl + xl
+        if i.compress_type == zipfile.ZIP_STORED:
+            if i.compress_size != i.file_size or zb[data:data + i.compress_size] != put[i.filename]:
+                raise SystemExit(f'{i.filename}: stored, but not the file')
+        elif i.compress_type == zipfile.ZIP_DEFLATED:
+            if unpack_check(tool, payload, data, i.compress_size) != put[i.filename]:
+                bad.append(i.filename)
+        else:
+            raise SystemExit(f'{i.filename}: a method the player can\'t unpack')
+    return bad
+
+
+def write_payload(payload, put, stored):
+    with zipfile.ZipFile(payload, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for p in sorted(put):
+            i = zipfile.ZipInfo(p, (2026, 1, 1, 0, 0, 0))
+            i.compress_type = zipfile.ZIP_STORED if p in stored else zipfile.ZIP_DEFLATED
+            z.writestr(i, put[p])
+
+
 def build(a):
     new = files_of(a.zip)
     old = files_of(getattr(a, 'from_zip')) if getattr(a, 'from_zip', None) else None
@@ -70,11 +150,23 @@ def build(a):
     if not put:
         raise SystemExit('nothing changed')
     payload = a.out + '.payload.zip'
-    with zipfile.ZipFile(payload, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-        for p in sorted(put):
-            i = zipfile.ZipInfo(p, (2026, 1, 1, 0, 0, 0))
-            i.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(i, put[p])
+    # the player's inflate reads no further than an entry's compressed size, and some
+    # streams make it want bits past the end: those files go in stored (any player takes those)
+    tmp = tempfile.mkdtemp(prefix='make-update.')
+    try:
+        tool = inflate_check_tool(tmp)
+        write_payload(payload, put, ())
+        stored = set(player_unpacks(tool, payload, put))
+        if stored:
+            write_payload(payload, put, stored)
+            still = player_unpacks(tool, payload, put)
+            if still:
+                os.unlink(payload)
+                raise SystemExit('the player would not unpack: ' + ', '.join(still))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    for p in sorted(stored):
+        print(f'stored, not deflated (the player\'s inflate fails on its stream): {p}')
     zb = open(payload, 'rb').read()
     notes = json.load(open(a.notes, encoding='utf-8')) if a.notes else {}
     man = {
@@ -98,7 +190,8 @@ def build(a):
         man['notes'] = notes
     with open(a.out + '.manifest.json', 'wb') as f:
         f.write(json.dumps(man, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
-    print(f'{a.out}.manifest.json: {len(put)} files, {len(remove)} to remove; payload {len(zb)} bytes')
+    print(f'{a.out}.manifest.json: {len(put)} files ({len(stored)} stored), {len(remove)} to remove; '
+          f'payload {len(zb)} bytes, every file checked through the player\'s inflate')
 
 
 def sign(key, out):

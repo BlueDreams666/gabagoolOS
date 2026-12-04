@@ -12,6 +12,7 @@
  * keeps on this Mac (SLOPPY_OTA_CRYPTO=<path> for another). The key pair
  * is made here, at random, for this run only; no key is kept anywhere. */
 #include <dlfcn.h>
+#include "inflate.h"
 #include "sloppy_ota_key.h"
 #define OT_LIB_MAC "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/libcrypto.1.1.dylib"
 #define OT_W SIM_TMP "/sloppy-ota-work"
@@ -544,6 +545,81 @@ static void ot_tests(void)
     }
     printf("PASS: ota: a bad signature, an older version, min_from too high, a wrong hash, a cut file, a changed zip and "
            "files outside .rockbox are each refused; the card is as it was.\n");
+
+    /* ---- a file whose deflate stream ends less than a code's width after its last code. Inflate
+     * takes in a whole code's width (up to 15 bits) before it decodes one; with nothing past the
+     * file's end it gave up (-33), and the update was "damaged": 1.2.8's cube.rock, vu_meter.rock
+     * and sgt-pegs.rock end so, and no player on 1.2.4 to 1.2.7 could take it. Six bytes over
+     * 0x8f are a fixed block of 9-bit codes whose end-of-block code ends 7 bits before the
+     * stream's last byte does, short of the 9 the table wants. */
+    {
+        static const char tail[] = "\xa0\xb1\xc2\xd3\xe4\xf5";
+        ot_sh("rm -rf " OT_W "/tail && cp -R " OT_W "/new " OT_W "/tail");
+        ot_put(OT_W "/tail/.rockbox/rocks/ota_tail.rock", tail, sizeof tail - 1);
+        ot_sh("cd " OT_W "/tail && rm -f ../tail.zip && COPYFILE_DISABLE=1 zip -qrX ../tail.zip .rockbox Games");
+        ot_sh("python3 -I %s build --zip " OT_W "/tail.zip --from " OT_W "/old.zip --version 1.1 --min-from 1.0 --build-date 2026-10-29 "
+              "-o " OT_W "/ut > /dev/null", OT_TOOL);
+        const char *name = ".rockbox/rocks/ota_tail.rock";
+        size_t mn, zn;
+        char *z = ot_slurp(OT_W "/ut.payload.zip", &zn);
+        assert(z);
+        /* the tool puts that file in stored (make-update.py runs every stream through the player's inflate) */
+        const unsigned char *lh = memmem(z, zn, name, strlen(name));
+        assert(lh && lh - (const unsigned char *)z >= 30 && !memcmp(lh - 30, "PK\3\4", 4) && (lh - 30)[8] == 0);
+        free(z);
+        /* an update from a tool before that deflates it all: the payload made again so, the manifest told */
+        static const char deflate_all[] =
+            "import hashlib, json, sys, zipfile\n"
+            "w = sys.argv[1]\n"
+            "with zipfile.ZipFile(w + '.payload.zip') as z: put = {i.filename: z.read(i) for i in z.infolist()}\n"
+            "with zipfile.ZipFile(w + '.payload.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:\n"
+            "    for p in sorted(put):\n"
+            "        i = zipfile.ZipInfo(p, (2026, 1, 1, 0, 0, 0)); i.compress_type = zipfile.ZIP_DEFLATED; z.writestr(i, put[p])\n"
+            "zb = open(w + '.payload.zip', 'rb').read()\n"
+            "m = json.load(open(w + '.manifest.json', encoding='utf-8'))\n"
+            "m['zip']['size'] = len(zb); m['zip']['sha256'] = hashlib.sha256(zb).hexdigest()\n"
+            "open(w + '.manifest.json', 'wb').write(json.dumps(m, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))\n";
+        ot_put(OT_W "/deflate_all.py", deflate_all, sizeof deflate_all - 1);
+        ot_sh("python3 -I " OT_W "/deflate_all.py " OT_W "/ut");
+        char *m = ot_slurp(OT_W "/ut.manifest.json", &mn);
+        z = ot_slurp(OT_W "/ut.payload.zip", &zn);
+        assert(m && z);
+        unsigned char sig[64];
+        ot_sign(m, mn, sig);
+        ot_put(OT_W "/ut.manifest.sig", sig, 64);
+        ot_sh("python3 -I %s pack " OT_W "/ut > /dev/null", OT_TOOL);
+        /* the stream as deflated, fed to inflate to its last byte and no further: it fails */
+        lh = memmem(z, zn, name, strlen(name));
+        assert(lh && lh - (const unsigned char *)z >= 30);
+        lh -= 30;
+        uint32_t cs = lh[18] | lh[19] << 8 | (uint32_t)lh[20] << 16 | (uint32_t)lh[21] << 24;
+        assert(!memcmp(lh, "PK\3\4", 4) && lh[8] == 8 && cs);
+        void *it = malloc(inflate_size);
+        char out[64];
+        struct inflate_bufferctx in = { (void *)(lh + 30 + (lh[26] | lh[27] << 8) + (lh[28] | lh[29] << 8)), NULL }, o = { out, out + sizeof out };
+        in.end = (char *)in.buf + cs;
+        int rc = inflate(it, INFLATE_RAW, inflate_buffer_reader, &in, inflate_buffer_writer, &o);
+        if (rc != -33) printf("ota: the stream that ends short: inflate gave %d, not -33 (the compressor changed?)\n", rc);
+        assert(rc == -33);
+        free(it);
+        /* and the update with it installs */
+        ot_card_old();
+        sl_ota_test_reset();
+        ot_keys();
+        ot_sh("rm -f '%s'/*.gbupdate && cp " OT_W "/ut.gbupdate '%s/GabagoolOS 1.1.gbupdate'", sim_root_dir, sim_root_dir);
+        s = ot_scan();
+        assert(s.state == SL_OTA_FOUND && s.files == 4);
+        s = ot_install();
+        if (s.state != SL_OTA_READY) printf("ota: the stream that ends short: state %d why %d\n", s.state, s.why);
+        assert(s.state == SL_OTA_READY && s.changed == 4);
+        assert(ot_is(".rockbox/update/stage/.rockbox/rocks/ota_tail.rock", tail, sizeof tail - 1) && ot_set_old());
+        ot_user_untouched();
+        free(m); free(z);
+        ot_card_old();
+        sl_ota_test_reset();
+        ot_keys();
+    }
+    printf("PASS: ota: a file whose deflate stream ends less than a code's width after its last code (as 1.2.8's cube.rock) installs.\n");
 
     /* ---- found: what it is, its notes in the player's language */
     ot_card_old();

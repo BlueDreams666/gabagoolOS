@@ -2414,4 +2414,5 @@ NL = {
 'It needs one, two or four channels': 'Er zijn één, twee of vier kanalen nodig',
 'This file is silent': 'Dit bestand is stil',
 'Not enough memory for this file': 'Niet genoeg geheugen voor dit bestand',
+'Turning off in %d s': 'Gaat uit over %d s',
 }

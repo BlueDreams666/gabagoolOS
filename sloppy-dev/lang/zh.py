@@ -2418,4 +2418,5 @@ ZH = {
 'It needs one, two or four channels': '需要一、二或四声道',
 'This file is silent': '此文件没有声音',
 'Not enough memory for this file': '内存不足，无法使用此文件',
+'Turning off in %d s': '%d 秒后关机',
 }

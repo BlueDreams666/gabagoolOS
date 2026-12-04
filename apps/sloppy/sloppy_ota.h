@@ -24,7 +24,7 @@
 
 /* This build's version: what an update must be newer than. Raise it with
  * every release (make-update.py's --version is the next one). */
-#define SL_VERSION "1.2.8"
+#define SL_VERSION "1.2.9"
 
 #define SL_OTA_EXT ".gbupdate"
 #define SL_OTA_DIR "/.rockbox/update"          /* under the card's root */
@@ -60,7 +60,7 @@ enum { SL_OTA_PH_ZIP = 1, SL_OTA_PH_COMPARE, SL_OTA_PH_UNPACK };
  * same place the phone remote's goes and checked the same way: the
  * signature, the version, every hash. The text only says what to fetch;
  * nothing in it is trusted. */
-#define SL_OTA_FEED_BASE "https://github.com/SmallGaps/gabagoolOS/releases/latest/download/"
+#define SL_OTA_FEED_BASE "https://github.com/BlueDreams666/gabagoolOS/releases/latest/download/"
 #define SL_OTA_FEED_NAME "gabagoolOS-update.txt"
 enum {
     SL_OTA_NET_IDLE,     /* not asked */
